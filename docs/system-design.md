@@ -1,0 +1,350 @@
+# System Design — Book Recommendation Site
+
+Status: Draft v0.1 · Last updated: 2026-10-11
+
+Implements [requirements.md](requirements.md). The ranking method has its own doc, [recommendation-ranking.md](recommendation-ranking.md).
+
+## 1. Overview
+
+There is one Django project with one app (`books`). It renders HTML with Django templates and uses htmx for the interactive parts, so there is no JSON API and no JavaScript build step. The catalog and its vectors are stored in a single Postgres table on Supabase. An offline management command, run on the developer's machine, builds that table.
+
+```
+Browser  (Django templates + htmx; "books I like" list in sessionStorage)
+   │  HTML pages / htmx partials
+   ▼
+Vercel: Django (app: books)
+   ├─ search.py      full-text search + filters
+   ├─ recommend.py   candidate pool + ranking (recommendation-ranking.md)
+   ├─ explain.py     LLM client: the only provider-specific module (NFR-10)
+   └─ ratelimit.py   per-IP and global counters stored in Postgres
+   │  Supabase pooler (transaction mode)
+   ▼
+Supabase: Postgres + pgvector
+   ▲
+   │  COPY + index build
+Developer machine: manage.py import_catalog  (Open Library dumps → embeddings)
+```
+
+| Concern | Choice |
+|---|---|
+| Web framework | Django, templates + htmx |
+| Hosting | Vercel (Hobby), zero-config Django |
+| Database | Supabase free tier: Postgres + pgvector, 500 MB |
+| Search | Postgres full-text search (`tsvector`, GIN) |
+| Vector search | pgvector HNSW index, inner product |
+| Embeddings | `all-MiniLM-L6-v2` (384 dimensions), offline only |
+| LLM | Groq free tier through the `openai` SDK with a configurable `base_url` |
+
+## 2. Database entities
+
+### 2.1 `book`
+
+This one table holds the whole catalog. It is static between imports (DR-8).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `text` PK | Open Library work key, e.g. `OL45883W` (DR-5) |
+| `title` | `text` not null | |
+| `author_keys` | `text[]` not null | Open Library author keys. Used for the author cap (FR-12). |
+| `author_names` | `text[]` not null | Same order as `author_keys` |
+| `description` | `text` not null | English (DR-3) |
+| `subjects` | `text[]` not null | Lowercased and trimmed at import, at least one entry (DR-3) |
+| `first_publish_year` | `int` null | |
+| `cover_id` | `int` null | Cover URL: `https://covers.openlibrary.org/b/id/{cover_id}-M.jpg` |
+| `popularity` | `int` not null | Reading-log count (DR-4). Used as a search tiebreaker. |
+| `embedding` | `vector(384)` not null | L2-normalised at import |
+| `search` | `tsvector` not null | Built at import (see below) |
+
+**`search`** is built by the import script, not as a generated column. The catalog is static, and building it in the script avoids Postgres's restrictions on expressions in generated columns.
+
+```sql
+setweight(to_tsvector('english', title), 'A') ||
+setweight(to_tsvector('simple', array_to_string(author_names, ' ')), 'B')
+```
+
+Author names use the `simple` configuration so they aren't stemmed.
+
+**Indexes**
+
+| Index | Used for |
+|---|---|
+| GIN on `search` | Text search, autocomplete (FR-1, FR-6) |
+| GIN on `subjects` | Genre filter with `subjects && ARRAY[...]` (FR-2) |
+| B-tree on `first_publish_year` | Year range filter (FR-2) |
+| HNSW on `embedding` (`vector_ip_ops`) | Nearest-neighbour probes (FR-10) |
+
+### 2.2 `usage_counter`
+
+Holds the rate limits and the daily LLM quota (NFR-4). Serverless functions share no memory, so the counters live in Postgres.
+
+| Column | Type | Notes |
+|---|---|---|
+| `key` | `text` | `ip:<sha256(ip + IP_HASH_SALT)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
+| `window_start` | `timestamptz` | Start of the minute window (per IP) or day window (global) |
+| `count` | `int` | |
+
+The primary key is (`key`, `window_start`). Each check is a single atomic statement:
+
+```sql
+INSERT INTO usage_counter (key, window_start, count) VALUES (%s, %s, 1)
+ON CONFLICT (key, window_start) DO UPDATE SET count = usage_counter.count + 1
+RETURNING count;
+```
+
+Rows from past windows are deleted opportunistically, with a `DELETE … WHERE window_start < now() - interval '2 days'` on roughly 1 in 100 checks.
+
+### 2.3 Deliberately left out
+
+| Not built | Reason | Add when |
+|---|---|---|
+| `author` table | No author pages in the requirements. Names and keys are stored as arrays on `book`. | Author pages are wanted |
+| Explanation cache | Each set of input books is rarely repeated. | The Groq quota becomes the bottleneck |
+| Import-run table | AI-4 values go in settings and in the eval results. | Several catalogs need to be compared |
+| Django sessions / auth tables | No accounts, and the list lives in the browser (FR-9). | Never, in v1 |
+
+### 2.4 Genre filter
+
+Open Library subjects are noisy, with thousands of variants. The genre filter uses a hand-picked list of about 30 genres in settings, each mapped to the subject strings it matches:
+
+```python
+GENRES = {
+    "science-fiction": ["science fiction", "sci-fi", ...],
+    "fantasy": ["fantasy", "fantasy fiction", ...],
+    ...
+}
+```
+
+The filter query is `subjects && %(genre_subjects)s`. The list is checked against the imported catalog's most common subjects.
+
+## 3. Endpoints
+
+Every endpoint returns HTML. A request with the `HX-Request` header gets only the partial template it needs; any other request gets the full page.
+
+| Method + path | Input | Returns | Requirements |
+|---|---|---|---|
+| `GET /` | none | Home page: search box and "books I like" panel | |
+| `GET /search` | `q` (≤ 200 chars), `genre` (key from `GENRES`), `year_from`, `year_to` (ints), `page` (1–50) | Result list, 20 per page, or "no books found" | FR-1–3, FR-5 |
+| `GET /suggest` | `q` (2–100 chars) | Up to 8 title/author matches, each with an "add" button | FR-6 |
+| `GET /books/<id>` | `id` matching `OL\d+W` | Detail page, or 404 | FR-4 |
+| `POST /recommendations` | `seed` ×1–5, `exclude` ×0–15 (work IDs) | 5 cards with attribution and explanation placeholders, a "Show more" button, or an "end of results" message | FR-7, FR-10–13, FR-18, FR-19 |
+| `POST /explanations` | `seed` ×1–5, `rec` ×1–5 (work IDs) | One explanation per card, or the fallback message | FR-14–17 |
+| `GET /healthz` | none | `ok` after `SELECT 1` | Keep-alive (§8) |
+
+**Validation (NFR-5):**
+- Every ID must match `OL\d+W` and exist in `book`. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message.
+- `seed` and `exclude` must not overlap.
+- Text queries are trimmed and length-capped.
+
+**Why POST:** the two recommendation endpoints change state (rate-limit counters) and cost LLM quota. Using POST keeps crawlers and link prefetchers from triggering them. Both use Django's CSRF protection.
+
+**Rate limits (NFR-4):**
+- `POST /recommendations` and `POST /explanations` both count toward the per-IP limit.
+- `/explanations` also counts toward the global daily LLM quota.
+- When a limit is hit:
+  - `/recommendations` returns a 429 partial ("Too many requests, try again in a minute").
+  - `/explanations` returns the FR-17 fallback.
+- The client IP is taken from Vercel's `x-forwarded-for` header (the first entry), which Vercel sets.
+
+## 4. Request flows
+
+### 4.1 Search and autocomplete
+
+```mermaid
+sequenceDiagram
+  Browser->>Django: GET /search?q=dune&genre=science-fiction
+  Django->>Postgres: WHERE search @@ websearch_to_tsquery(...) AND filters<br/>ORDER BY ts_rank(...) DESC, popularity DESC LIMIT 20 OFFSET n
+  Postgres-->>Django: rows
+  Django-->>Browser: results partial
+```
+
+- `/search` uses `websearch_to_tsquery`, which handles quotes and `-term`.
+- `/suggest` builds a prefix query from the typed words, e.g. `dun:*`, so results show while typing. It fires through htmx `hx-trigger="input changed delay:250ms"`.
+- Ties in `ts_rank` are broken by `popularity`, so well-known books come first.
+
+### 4.2 Recommendations and explanations
+
+```mermaid
+sequenceDiagram
+  Browser->>Django: POST /recommendations (seed×n, exclude×m)
+  Django->>Postgres: usage_counter (per IP)
+  Django->>Postgres: candidate pool + (candidate, seed) similarities<br/>(one query, recommendation-ranking.md §9)
+  Django->>Django: score, diversity filter, top 5, attribution
+  Django-->>Browser: 5 cards + placeholders (hx-trigger="load")
+  Browser->>Django: POST /explanations (seed×n, rec×5)
+  Django->>Postgres: usage_counter (per IP + llm:global)
+  Django->>Postgres: metadata + seed/rec similarities
+  Django->>Groq: one chat completion, JSON output, 8 s timeout
+  Groq-->>Django: {"explanations": [{"id", "text"}, ...]}
+  Django-->>Browser: explanation partial (or FR-17 fallback)
+```
+
+- **Progressive loading without streaming (FR-16):** the recommendation cards come back with `hx-post="/explanations" hx-trigger="load"`, so the list appears right away and the explanations fill in when the single LLM call finishes. This removes the need for `StreamingHttpResponse` on Vercel, which was the main hosting risk from Q1.
+- **The server recomputes attribution:** `/explanations` recalculates each recommendation's closest input book from the stored vectors (25 dot products) instead of trusting the browser.
+
+### 4.3 Show more (FR-19)
+
+- The browser collects the IDs of every card shown so far and sends them as `exclude` with the same `seed` list. The server reruns the full ranking, as described in [recommendation-ranking.md](recommendation-ranking.md) §7.
+- After `MAX_PAGES`, or when fewer than 5 candidates are left, the response shows "No more recommendations" in place of the button.
+
+### 4.4 Client-side state (FR-6–FR-9)
+
+- The "books I like" list is held in the page as hidden `seed` inputs inside a form. About 20 lines of inline JavaScript mirror it to `sessionStorage`, so it survives a page reload but nothing is stored on the server.
+- The "add" button is disabled once 5 books are selected (FR-7). Each item in the list has a remove button (FR-8).
+- The "Get recommendations" button is disabled while the list is empty.
+
+## 5. LLM explanations (`explain.py`)
+
+- **Client:** `openai.OpenAI(base_url=settings.LLM_BASE_URL, api_key=settings.LLM_API_KEY)`. Switching between Groq, Gemini, OpenRouter and OpenAI is a settings change (NFR-10).
+- **One call per request:** all 5 explanations come from a single chat completion, using JSON mode where the provider supports it.
+- **Prompt structure (AI-3):**
+  - The system message holds the task and its rules: 2–4 sentences per book, use only the given metadata, never add or rename books.
+  - The user message holds the catalog data in a delimited block with fields labelled as data.
+  - Descriptions are truncated to about 600 characters to bound token use.
+- **Output handling (FR-15):**
+  - Parse the JSON and keep only entries whose `id` is one of the requested recommendations.
+  - Display them in the server's ranking order, whatever order the LLM returned them in.
+  - Any recommendation missing an explanation gets the fallback text.
+- **Failure handling (FR-17):** a timeout, an HTTP error, a quota error, invalid JSON or a hit on the global quota all lead to the same "Explanations are temporarily unavailable" message. The cards and their attribution labels are unaffected.
+- **Versioning (AI-4):** `PROMPT_VERSION` is stored in settings and written to the eval results.
+
+## 6. Offline import (`manage.py import_catalog`)
+
+This runs on the developer's machine against the Supabase connection string (DR-7). Each run rebuilds the catalog from scratch.
+
+| Step | What it does | Requirements |
+|---|---|---|
+| 1. Count | Stream the reading-log dump (gz) and count entries per work key | DR-4 |
+| 2. Filter | Stream the works dump. Keep works that have a reading-log count, an English description and at least one subject | DR-3 |
+| 3. Rank | Sort by count, with ties broken by work key, and take the top `CATALOG_SIZE` | DR-2, DR-4 |
+| 4. Authors | Stream the authors dump and resolve only the author keys that are needed | DR-5 |
+| 5. Embed | Build the text `title / authors / subjects / description`, embed it in batches with `all-MiniLM-L6-v2`, and L2-normalise | DR-6 |
+| 6. Load | `COPY` into `book_staging`, build the indexes, then swap it with `book` in one transaction | DR-7 |
+
+- The dumps are read as streams and never fully loaded into memory. Only the reading-log counts (a dictionary of work key → int) and the selected works stay in RAM.
+- English detection (DR-3) uses a small language-detection library on the description text. The works dump doesn't record the language of descriptions.
+- Import-only dependencies (`sentence-transformers`, `torch`, the language detector) go in `requirements-import.txt`. The deployed `requirements.txt` doesn't include them, which keeps the Vercel bundle small.
+
+## 7. Sizing (DR-2)
+
+The catalog size has to be measured, not estimated:
+
+1. Import `CATALOG_SIZE = 10000`.
+2. Measure `SELECT pg_total_relation_size('book')`, which includes the table, the TOAST data and all indexes. The HNSW index is a large share.
+3. Extrapolate linearly. Set `CATALOG_SIZE` so the database stays at or below **~350 MB**, about 70% of 500 MB. That leaves room for `usage_counter`, Postgres's own overhead and growth.
+4. Record the measured numbers in this section.
+
+| Measurement | Value |
+|---|---|
+| Bytes per book (all-in) | TBD |
+| Chosen `CATALOG_SIZE` | TBD |
+| Total DB size after import | TBD |
+
+The earlier rough estimate was 50k–100k books.
+
+## 8. Configuration
+
+All values live in Django settings and are read from environment variables where they are secret or depend on the environment.
+
+| Setting | Default | Notes |
+|---|---|---|
+| `DATABASE_URL` | env | Supabase **pooler** URL (transaction mode, port 6543) |
+| `SECRET_KEY`, `LLM_API_KEY`, `IP_HASH_SALT` | env | Secrets. Server-side only (NFR-5). |
+| `LLM_BASE_URL`, `LLM_MODEL` | env | Groq by default (Q3) |
+| `LLM_TIMEOUT_S` | 8 | Keeps explanations within the 5 s target in most cases (NFR-2) |
+| `PROMPT_VERSION` | `v1` | AI-4 |
+| `EMBED_MODEL` | `all-MiniLM-L6-v2` | Import only. Recorded for AI-4. |
+| `CATALOG_SIZE` | TBD (§7) | Import only |
+| `RATE_LIMIT_PER_MIN` | 10 | Per IP, recommendation and explanation requests combined |
+| `LLM_DAILY_QUOTA` | TBD | Set below Groq's verified daily limit |
+| `K`, `W`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `DUP_SIM`, `ATTRIBUTION_MIN_SIM` | see ranking doc | Ranking parameters |
+| `GENRES` | §2.4 | Genre filter |
+
+Django database settings for the pooler:
+- `CONN_MAX_AGE = 0`, so connections aren't held between serverless invocations.
+- `DISABLE_SERVER_SIDE_CURSORS = True`, because server-side cursors break in the pooler's transaction mode.
+
+## 9. Deployment
+
+- **Vercel:** connect the repository. Django is detected through `manage.py`. Environment variables are set in the Vercel project. `collectstatic` output is served from Vercel's CDN.
+- **Supabase:**
+  - Enable the `vector` extension.
+  - Apply the Django migrations from the developer's machine.
+  - Run `import_catalog` from the developer's machine.
+- **Keep-alive:** a GitHub Actions workflow on a weekly cron (`0 9 * * 1`) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project.
+- **Local development (NFR-10):**
+  - Run Postgres in Docker with the `pgvector/pgvector` image.
+  - Run `import_catalog` with a small `CATALOG_SIZE`, then `manage.py runserver`.
+  - The steps are documented in the README.
+
+## 10. Testing and evaluation
+
+- **Unit tests (Django test runner):**
+  - Scoring, diversity filter and attribution in `recommend.py`, written as a pure function over a similarity matrix.
+  - Input validation.
+  - Rate-limit counter behaviour.
+  - The LLM output handling in `explain.py`, with an invalid response and a response that adds an unrequested ID.
+- **`manage.py eval_recs` (AI-1, AI-2):**
+  - Runs the hand-curated cases in `eval/cases.json` (10–20 seed sets, including mixed-genre sets and "show more" pages).
+  - Prints the recommendations, attributions and explanations.
+  - Writes the results, with `EMBED_MODEL`, `LLM_MODEL`, `PROMPT_VERSION` and the ranking parameters, to `docs/eval-results.md` for manual review.
+- **Performance check (NFR-1, NFR-2):** time `/search` and `/recommendations` against the deployed site and record p95 here.
+
+## 11. Repository layout
+
+```
+manage.py
+requirements.txt            # runtime (deployed)
+requirements-import.txt     # offline import + eval extras
+config/                     # Django project: settings, urls, wsgi
+books/
+  models.py                 # Book, UsageCounter
+  views.py
+  search.py
+  recommend.py
+  explain.py
+  ratelimit.py
+  templates/books/
+  static/books/             # css, htmx (vendored), ~20 lines of JS
+  management/commands/
+    import_catalog.py
+    eval_recs.py
+  tests/
+eval/cases.json
+.github/workflows/keepalive.yml
+docs/
+```
+
+## 12. Risks and early tests
+
+| Risk | Test | Fallback |
+|---|---|---|
+| Supabase limits differ from the third-party figures | Check supabase.com/pricing before the first import | Reduce `CATALOG_SIZE` |
+| Groq free limits are tighter than reported (~6–8K tokens/minute) | Check Groq's docs, then measure tokens per `/explanations` call | Lower the per-IP limit, or switch `LLM_BASE_URL` to Gemini |
+| Django with pgvector misbehaves on the pooler in transaction mode | First deploy: run `/search` and `/recommendations` end to end on Vercel | Supabase session-mode pooler, or Render as host |
+| Cold starts on Vercel plus Supabase push `/recommendations` past 2 s (NFR-2) | Time cold and warm requests after the first deploy | Accept for cold starts (NFR-9); htmx shows a loading state |
+| English detection lets non-English descriptions through | Spot-check 100 random imported books | Stricter confidence threshold |
+| Reading-log dump format differs from what's assumed | Inspect the first lines of the current dump | Edition count as the ranking signal |
+
+## 13. Requirements traceability
+
+| Requirement | Where |
+|---|---|
+| FR-1, FR-2, FR-3, FR-5 | `GET /search`, `search.py`, §2.1 indexes, §2.4 |
+| FR-4 | `GET /books/<id>` |
+| FR-6, FR-7, FR-8, FR-9 | `GET /suggest`, §4.4 |
+| FR-10, FR-11, FR-12, FR-13 | `POST /recommendations`, `recommend.py`, ranking doc |
+| FR-14, FR-15, FR-16, FR-17 | `POST /explanations`, §5, §4.2 |
+| FR-18 | `recommend.py` attribution, ranking doc §6 |
+| FR-19 | §4.3, ranking doc §7 |
+| DR-1 to DR-8 | §6 |
+| NFR-1, NFR-2 | §2.1 indexes, §10 performance check |
+| NFR-3 | §1 stack, §8 `LLM_DAILY_QUOTA` |
+| NFR-4 | §2.2, §3 rate limits |
+| NFR-5 | §3 validation, §8 secrets |
+| NFR-6 | §2.2 hashed IPs |
+| NFR-7, NFR-8 | Templates: semantic HTML, alt text, keyboard focus, responsive CSS. Checked with an accessibility audit tool before release. |
+| NFR-9 | htmx loading indicators, §9 keep-alive |
+| NFR-10 | §5 client, §9 local development |
+| AI-1, AI-2 | §10 `eval_recs` |
+| AI-3 | §5 prompt structure |
+| AI-4 | §8 settings, §10 eval output |
