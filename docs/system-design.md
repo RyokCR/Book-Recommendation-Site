@@ -29,7 +29,7 @@ Developer machine: manage.py import_catalog  (Open Library dumps → embeddings)
 |---|---|
 | Web framework | Django, templates + htmx |
 | Hosting | Vercel (Hobby), zero-config Django |
-| Database | Supabase free tier: Postgres + pgvector, 500 MB |
+| Database | Supabase free tier: Postgres + pgvector, 500 MB, paused after 7 days idle (limits verified 2026-10-11) |
 | Search | Postgres full-text search (`tsvector`, GIN) |
 | Vector search | pgvector HNSW index, inner product |
 | Embeddings | `all-MiniLM-L6-v2` (384 dimensions), offline only |
@@ -81,7 +81,7 @@ Holds the rate limits and the daily LLM quota (NFR-4). Serverless functions shar
 |---|---|---|
 | `key` | `text` | `ip:<sha256(ip + IP_HASH_SALT)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
 | `window_start` | `timestamptz` | Start of the minute window (per IP) or day window (global) |
-| `count` | `int` | |
+| `count` | `int` | Requests for `ip:` keys. **Tokens** for `llm:global`, incremented by the `usage.total_tokens` of each LLM response, because Groq's tokens-per-day limit is the one that binds first (§5.1). |
 
 The primary key is (`key`, `window_start`). Each check is a single atomic statement:
 
@@ -139,7 +139,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 
 **Rate limits (NFR-4):**
 - `POST /recommendations` and `POST /explanations` both count toward the per-IP limit.
-- `/explanations` also counts toward the global daily LLM quota.
+- `/explanations` is refused when `llm:global` has already reached `LLM_DAILY_TOKEN_QUOTA`. After the call, the tokens it used are added to the counter.
 - When a limit is hit:
   - `/recommendations` returns a 429 partial ("Too many requests, try again in a minute").
   - `/explanations` returns the FR-17 fallback.
@@ -207,6 +207,26 @@ sequenceDiagram
 - **Failure handling (FR-17):** a timeout, an HTTP error, a quota error, invalid JSON or a hit on the global quota all lead to the same "Explanations are temporarily unavailable" message. The cards and their attribution labels are unaffected.
 - **Versioning (AI-4):** `PROMPT_VERSION` is stored in settings and written to the eval results.
 
+### 5.1 Groq free-tier limits
+
+Verified on 2026-10-11 against the developer's Groq account. Limits apply to the whole organization, not per API key.
+
+| Model | Requests/min | Requests/day | Tokens/min | Tokens/day |
+|---|---|---|---|---|
+| `openai/gpt-oss-120b` (default) | 30 | 1,000 | 8,000 | 200,000 |
+| `qwen/qwen3.8-27b` | 30 | 1,000 | 8,000 | 200,000 |
+| `groq/compound` | 30 | 250 | 70,000 | not listed |
+| `llama-3.1-8b-instant` | 30 | 14,400 | 6,000 | ~500,000 |
+
+At about 2.5–3K tokens per `/explanations` call:
+
+| Model | Calls/min | Calls/day | Binding limit |
+|---|---|---|---|
+| `gpt-oss-120b` | ~2–3 | ~65–80 | Tokens/day |
+| `llama-3.1-8b-instant` | ~2 | ~165 | Tokens/day |
+
+The tokens-per-day limit binds before the request limits, so the global quota counts tokens (§2.2). Shortening descriptions in the prompt from ~600 to ~300 characters roughly doubles calls/day.
+
 ## 6. Offline import (`manage.py import_catalog`)
 
 This runs on the developer's machine against the Supabase connection string (DR-7). Each run rebuilds the catalog from scratch.
@@ -249,13 +269,13 @@ All values live in Django settings and are read from environment variables where
 |---|---|---|
 | `DATABASE_URL` | env | Supabase **pooler** URL (transaction mode, port 6543) |
 | `SECRET_KEY`, `LLM_API_KEY`, `IP_HASH_SALT` | env | Secrets. Server-side only (NFR-5). |
-| `LLM_BASE_URL`, `LLM_MODEL` | env | Groq by default (Q3) |
+| `LLM_BASE_URL`, `LLM_MODEL` | env | Groq, `openai/gpt-oss-120b` by default (§5.1) |
 | `LLM_TIMEOUT_S` | 8 | Keeps explanations within the 5 s target in most cases (NFR-2) |
 | `PROMPT_VERSION` | `v1` | AI-4 |
 | `EMBED_MODEL` | `all-MiniLM-L6-v2` | Import only. Recorded for AI-4. |
 | `CATALOG_SIZE` | TBD (§7) | Import only |
 | `RATE_LIMIT_PER_MIN` | 10 | Per IP, recommendation and explanation requests combined |
-| `LLM_DAILY_QUOTA` | TBD | Set below Groq's verified daily limit |
+| `LLM_DAILY_TOKEN_QUOTA` | 180,000 | About 90% of the 200K tokens/day limit for `gpt-oss-120b` (§5.1) |
 | `K`, `W`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `DUP_SIM`, `ATTRIBUTION_MIN_SIM` | see ranking doc | Ranking parameters |
 | `GENRES` | §2.4 | Genre filter |
 
@@ -318,8 +338,7 @@ docs/
 
 | Risk | Test | Fallback |
 |---|---|---|
-| Supabase limits differ from the third-party figures | Check supabase.com/pricing before the first import | Reduce `CATALOG_SIZE` |
-| Groq free limits are tighter than reported (~6–8K tokens/minute) | Check Groq's docs, then measure tokens per `/explanations` call | Lower the per-IP limit, or switch `LLM_BASE_URL` to Gemini |
+| Real token use per `/explanations` call is higher than the ~2.5–3K estimate, which cuts calls/day below ~65 (§5.1) | Log `usage.total_tokens` per call on the first deploy | Shorten descriptions in the prompt to ~300 chars, switch to `llama-3.1-8b-instant`, or switch `LLM_BASE_URL` to Gemini |
 | Django with pgvector misbehaves on the pooler in transaction mode | First deploy: run `/search` and `/recommendations` end to end on Vercel | Supabase session-mode pooler, or Render as host |
 | Cold starts on Vercel plus Supabase push `/recommendations` past 2 s (NFR-2) | Time cold and warm requests after the first deploy | Accept for cold starts (NFR-9); htmx shows a loading state |
 | English detection lets non-English descriptions through | Spot-check 100 random imported books | Stricter confidence threshold |
@@ -338,7 +357,7 @@ docs/
 | FR-19 | §4.3, ranking doc §7 |
 | DR-1 to DR-8 | §6 |
 | NFR-1, NFR-2 | §2.1 indexes, §10 performance check |
-| NFR-3 | §1 stack, §8 `LLM_DAILY_QUOTA` |
+| NFR-3 | §1 stack, §8 `LLM_DAILY_TOKEN_QUOTA` |
 | NFR-4 | §2.2, §3 rate limits |
 | NFR-5 | §3 validation, §8 secrets |
 | NFR-6 | §2.2 hashed IPs |
