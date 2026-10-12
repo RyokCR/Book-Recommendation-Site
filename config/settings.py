@@ -4,6 +4,14 @@ from urllib.parse import parse_qsl, urlparse
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Local development: KEY=value lines from .env.local (git-ignored). Real env vars win.
+_env_file = BASE_DIR / ".env.local"
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding="utf-8").splitlines():
+        _key, _sep, _value = _line.strip().partition("=")
+        if _sep and not _key.startswith("#"):
+            os.environ.setdefault(_key.strip(), _value.strip().strip("\"'"))
+
 DEBUG = os.environ.get("DEBUG") == "1"
 SECRET_KEY = os.environ.get("SECRET_KEY") or ("dev-only-insecure-key" if DEBUG else None)
 if not SECRET_KEY:
