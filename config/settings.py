@@ -17,7 +17,7 @@ SECRET_KEY = os.environ.get("SECRET_KEY") or ("dev-only-insecure-key" if DEBUG e
 if not SECRET_KEY:
     raise RuntimeError("SECRET_KEY must be set (or DEBUG=1 for local development)")
 
-ALLOWED_HOSTS = [".vercel.app", "localhost", "127.0.0.1", *filter(None, os.environ.get("ALLOWED_HOSTS", "").split(","))]
+ALLOWED_HOSTS = [".onrender.com", "localhost", "127.0.0.1", *filter(None, os.environ.get("ALLOWED_HOSTS", "").split(","))]
 
 INSTALLED_APPS = [
     "django.contrib.postgres",
@@ -27,8 +27,10 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -54,7 +56,8 @@ DATABASES = {
         "HOST": _db.hostname,
         "PORT": _db.port or 5432,
         "OPTIONS": dict(parse_qsl(_db.query)),
-        "CONN_MAX_AGE": 0,  # serverless: don't hold connections between invocations
+        "CONN_MAX_AGE": 60,  # reuse connections across requests; saves a TLS handshake to Supabase
+        "CONN_HEALTH_CHECKS": True,
         "DISABLE_SERVER_SIDE_CURSORS": True,  # required by the pooler's transaction mode
     }
 }
@@ -64,7 +67,16 @@ TIME_ZONE = "UTC"
 USE_TZ = True
 
 STATIC_URL = "static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"  # Vercel runs collectstatic and serves this from its CDN
+STATIC_ROOT = BASE_DIR / "staticfiles"  # filled by collectstatic in the Render build, served by WhiteNoise
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # The manifest only exists after collectstatic, so local runs and tests use plain storage.
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"
+        if DEBUG
+        else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+    },
+}
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

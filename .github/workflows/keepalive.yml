@@ -1,4 +1,5 @@
 # Supabase pauses free projects after 7 days idle; /healthz queries the database.
+# (It also wakes the Render service, which sleeps after 15 minutes idle.)
 name: keep-alive
 on:
   schedule:

@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: book-recommendations
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
+    startCommand: gunicorn config.wsgi --bind 0.0.0.0:$PORT
+    healthCheckPath: /healthz
+    envVars:
+      - key: DATABASE_URL
+        sync: false  # Supabase transaction pooler URL, entered in the dashboard
+      - key: SECRET_KEY
+        generateValue: true
