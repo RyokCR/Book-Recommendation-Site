@@ -1,0 +1,13 @@
+# Supabase pauses free projects after 7 days without database activity.
+# /healthz runs a database query, so a weekly call keeps the project active.
+name: supabase-keep-alive
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      # The first request may wait ~1 minute while the Render service wakes up.
+      - run: curl -fsS --max-time 180 --retry 2 "${{ vars.SITE_URL }}/healthz"

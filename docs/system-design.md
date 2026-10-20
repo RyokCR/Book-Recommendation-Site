@@ -128,7 +128,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 | `GET /books/<id>` | `id` matching `OL\d+W` | Detail page, or 404 | FR-4 |
 | `POST /recommendations` | `seed` ×1–5, `exclude` ×0–15 (work IDs) | 5 cards with attribution and explanation placeholders, a "Show more" button, or an "end of results" message | FR-7, FR-10–13, FR-18, FR-19 |
 | `POST /explanations` | `seed` ×1–5, `rec` ×1–5 (work IDs) | One explanation per card, or the fallback message | FR-14–17 |
-| `GET /healthz` | none | `ok` after `SELECT 1` | Keep-alive (§8) |
+| `GET /healthz` | none | `ok` after a pgvector query on `book` | Supabase keep-alive (§9) |
 
 **Validation (NFR-5):**
 - Every ID must match `OL\d+W` and exist in `book`. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message.
@@ -295,7 +295,7 @@ Django database settings for the pooler:
   - Enable the `vector` extension.
   - Apply the Django migrations from the developer's machine.
   - Run `import_catalog` from the developer's machine.
-- **Keep-alive:** a GitHub Actions workflow on a weekly cron (`0 9 * * 1`) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project. The ping also wakes the Render service, but it doesn't keep it awake.
+- **Supabase keep-alive:** the `supabase-keep-alive` GitHub Actions workflow, on a weekly cron (`0 9 * * 1`) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project. The ping also wakes the Render service, but it doesn't keep it awake.
 - **Local development (NFR-10):**
   - Point `.env.local` at the Supabase project (transaction pooler, port 6543), or at a local Postgres in Docker with the `pgvector/pgvector` image.
   - Run tests with `manage.py test --keepdb`: through the pooler, Django can't drop the test database between runs.
@@ -336,7 +336,7 @@ books/
     eval_recs.py
   tests/
 eval/cases.json
-.github/workflows/keepalive.yml
+.github/workflows/supabase-keep-alive.yml
 docs/
 ```
 
@@ -368,7 +368,7 @@ docs/
 | NFR-5 | §3 validation, §8 secrets |
 | NFR-6 | §2.2 hashed IPs |
 | NFR-7, NFR-8 | Templates: semantic HTML, alt text, keyboard focus, responsive CSS. Checked with an accessibility audit tool before release. |
-| NFR-9 | htmx loading indicators, §9 keep-alive |
+| NFR-9 | htmx loading indicators, §9 Supabase keep-alive |
 | NFR-10 | §5 client, §9 local development |
 | AI-1, AI-2 | §10 `eval_recs` |
 | AI-3 | §5 prompt structure |
