@@ -3,7 +3,7 @@
 name: supabase-keep-alive
 on:
   schedule:
-    - cron: "0 9 * * 1"
+    - cron: "0 9 * * 1,4"  # Mon + Thu: max 4-day gap, so a late run still beats the 7-day limit
   workflow_dispatch:
 jobs:
   ping:

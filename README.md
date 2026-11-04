@@ -36,4 +36,4 @@ Without `DATABASE_URL`, settings fall back to a local Docker container:
 2. **Migrate** from your machine against Supabase: `python manage.py migrate` with `.env.local` set up as above.
 3. **Render:** *New → Blueprint*, pick this GitHub repo. Render reads `render.yaml` and creates a free web service. When asked, enter `DATABASE_URL` (the pooler URI from step 1). `SECRET_KEY` is generated automatically.
 4. Open `https://<service>.onrender.com/healthz`. It should return `ok`. The first visit after 15 minutes idle takes about a minute while the service wakes up.
-5. **Supabase keep-alive:** in GitHub repo settings → *Secrets and variables* → *Actions* → *Variables*, add `SITE_URL=https://<service>.onrender.com`. The weekly workflow pings `/healthz` so Supabase doesn't pause the project.
+5. **Supabase keep-alive:** in GitHub repo settings → *Secrets and variables* → *Actions* → *Variables*, add `SITE_URL=https://<service>.onrender.com`. The workflow pings `/healthz` twice a week so Supabase doesn't pause the project after 7 days without database activity.

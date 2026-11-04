@@ -295,7 +295,7 @@ Django database settings for the pooler:
   - Enable the `vector` extension.
   - Apply the Django migrations from the developer's machine.
   - Run `import_catalog` from the developer's machine.
-- **Supabase keep-alive:** the `supabase-keep-alive` GitHub Actions workflow, on a weekly cron (`0 9 * * 1`) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project. The ping also wakes the Render service, but it doesn't keep it awake.
+- **Supabase keep-alive:** the `supabase-keep-alive` GitHub Actions workflow, twice a week (`0 9 * * 1,4`, so the longest gap is 4 days) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project. The ping also wakes the Render service, but it doesn't keep it awake.
 - **Local development (NFR-10):**
   - Point `.env.local` at the Supabase project (transaction pooler, port 6543), or at a local Postgres in Docker with the `pgvector/pgvector` image.
   - Run tests with `manage.py test --keepdb`: through the pooler, Django can't drop the test database between runs.
