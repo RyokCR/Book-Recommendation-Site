@@ -1,0 +1,44 @@
+# Rebuilds the catalog in Supabase from Open Library dumps (DR-7, docs/system-design.md §6).
+# Runs on GitHub's servers because downloading 4.7 GB of dumps locally is too slow.
+name: import-catalog
+on:
+  workflow_dispatch:
+    inputs:
+      catalog_size:
+        description: Number of books (CATALOG_SIZE)
+        required: true
+        default: "200"
+      dump_date:
+        description: Open Library dump date (see archive.org/details/ol_dump_<date>)
+        required: true
+        default: "2026-10-31"
+concurrency: import-catalog
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SECRET_KEY: import-only
+      DUMP_DATE: ${{ inputs.dump_date }}
+      CATALOG_SIZE: ${{ inputs.catalog_size }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install dependencies (CPU-only torch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt -r requirements-import.txt
+      - name: Download dumps
+        run: |
+          mkdir -p dumps
+          for name in reading-log authors works; do
+            file="ol_dump_${name}_${DUMP_DATE}.txt.gz"
+            curl -fL --retry 5 --retry-delay 15 -C - -o "dumps/$file" "https://archive.org/download/ol_dump_${DUMP_DATE}/$file"
+          done
+          ls -lh dumps
+      - name: Import
+        run: python manage.py import_catalog --dump-dir dumps --dump-date "$DUMP_DATE" --size "$CATALOG_SIZE"

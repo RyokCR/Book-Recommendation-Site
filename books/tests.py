@@ -1,4 +1,96 @@
-from django.test import TestCase
+import json
+
+from django.test import SimpleTestCase, TestCase
+from pgvector.django import MaxInnerProduct
+
+from books import catalog
+from books.models import Book
+
+ENGLISH = (
+    "A young wizard discovers that he has magical powers and is sent to a school where he learns "
+    "about his past, makes friends, and faces the dark lord who killed his parents."
+)
+FRENCH = (
+    "Un jeune sorcier découvre ses pouvoirs magiques et part dans une école où il apprend la vérité "
+    "sur son passé, se fait des amis et affronte le seigneur des ténèbres qui a tué ses parents."
+)
+
+
+def work(n, description=ENGLISH, **extra):
+    data = {
+        "key": f"/works/OL{n}W",
+        "title": f"Book {n}",
+        "authors": [{"author": {"key": f"/authors/OL{n}A"}, "type": {"key": "/type/author_role"}}],
+        "subjects": ["Fantasy", "Magic", "fantasy"],
+        "description": {"type": "/type/text", "value": description},
+        **extra,
+    }
+    return data
+
+
+def dump_line(data, kind="work"):
+    return f"/type/{kind}\t{data['key']}\t1\t2026-01-01T00:00:00\t{json.dumps(data)}\n"
+
+
+class ParsingTests(SimpleTestCase):
+    def test_count_reading_log(self):
+        lines = ["/works/OL1W\t\\N\tAlready Read\t2026-08-28\n"] * 3 + ["/works/OL2W\t/books/OL9M\tWant to Read\t2026-08-28\n"]
+        self.assertEqual(catalog.count_reading_log(lines), {"OL1W": 3, "OL2W": 1})
+
+    def test_parse_work(self):
+        book = catalog.parse_work(work(7, first_publish_date="March 1997", covers=[-1, 42]))
+        self.assertEqual(book["id"], "OL7W")
+        self.assertEqual(book["author_keys"], ["OL7A"])
+        self.assertEqual(book["subjects"], ["fantasy", "magic"])  # lowercased, deduplicated
+        self.assertEqual(book["first_publish_year"], 1997)
+        self.assertEqual(book["cover_id"], 42)
+
+    def test_parse_work_accepts_plain_string_description(self):
+        self.assertIsNotNone(catalog.parse_work(work(1, description=None) | {"description": ENGLISH}))
+
+    def test_parse_work_strips_edition_notes(self):
+        book = catalog.parse_work(work(1, description=ENGLISH + "\n----------\nAlso contained in: [x](y)"))
+        self.assertEqual(book["description"], ENGLISH)
+
+    def test_parse_work_rejects_dr3_failures(self):
+        self.assertIsNone(catalog.parse_work(work(1, description=FRENCH)))
+        self.assertIsNone(catalog.parse_work(work(1, description="Too short.")))
+        self.assertIsNone(catalog.parse_work(work(1, subjects=[])))
+        self.assertIsNone(catalog.parse_work(work(1, authors=[])))
+        data = work(1)
+        del data["description"]
+        self.assertIsNone(catalog.parse_work(data))
+
+    def test_select_works_ranks_by_count_then_work_number(self):
+        lines = [dump_line(work(n)) for n in (5, 3, 9, 4, 8)] + [dump_line(work(6, description=FRENCH))]
+        counts = {"OL5W": 2, "OL3W": 2, "OL9W": 7, "OL4W": 1, "OL6W": 50}  # OL8W has no entries
+        books = catalog.select_works(lines, counts, size=3)
+        self.assertEqual([b["id"] for b in books], ["OL9W", "OL3W", "OL5W"])
+        self.assertEqual(books[0]["popularity"], 7)
+
+    def test_attach_authors_drops_unresolved(self):
+        books = [catalog.parse_work(work(1)), catalog.parse_work(work(2))]
+        names = catalog.author_names([dump_line({"key": "/authors/OL1A", "name": "Ann Author"}, "author")], {"OL1A", "OL2A"})
+        kept = catalog.attach_authors(books, names)
+        self.assertEqual([(b["id"], b["author_names"]) for b in kept], [("OL1W", ["Ann Author"])])
+
+
+class LoadTests(TestCase):
+    def test_load_books_replaces_catalog(self):
+        books = catalog.attach_authors(
+            [catalog.parse_work(work(1)), catalog.parse_work(work(2))], {"OL1A": "Ann Author", "OL2A": "Bo Writer"}
+        )
+        for book in books:
+            book["popularity"] = 1
+        vectors = [[1.0] + [0.0] * 383, [0.0, 1.0] + [0.0] * 382]
+        catalog.load_books(books, vectors)
+        catalog.load_books(books, vectors)  # a re-run replaces, not appends
+
+        self.assertEqual(Book.objects.count(), 2)
+        nearest = Book.objects.order_by(MaxInnerProduct("embedding", [0.0, 1.0] + [0.0] * 382)).first()
+        self.assertEqual(nearest.id, "OL2W")
+        self.assertEqual(Book.objects.filter(search="author").count(), 1)  # author names are searchable
+        self.assertEqual(catalog.catalog_stats()[0], 2)
 
 
 class SmokeTests(TestCase):

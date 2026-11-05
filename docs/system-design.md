@@ -229,20 +229,21 @@ The tokens-per-day limit binds before the request limits, so the global quota co
 
 ## 6. Offline import (`manage.py import_catalog`)
 
-This runs on the developer's machine against the Supabase connection string (DR-7). Each run rebuilds the catalog from scratch.
+The import runs on GitHub Actions (`.github/workflows/import-catalog.yml`, started by hand with **Run workflow**), because downloading the 4.7 GB of dumps on the developer's network is too slow. The workflow downloads the works, authors and reading-log dumps from archive.org (`archive.org/download/ol_dump_<date>/`), then runs the command against `DATABASE_URL`, stored as a repository secret. Each run rebuilds the catalog from scratch (DR-7). The parsing and loading code lives in `books/catalog.py`, so it can be tested without the embedding model.
 
 | Step | What it does | Requirements |
 |---|---|---|
-| 1. Count | Stream the reading-log dump (gz) and count entries per work key | DR-4 |
-| 2. Filter | Stream the works dump. Keep works that have a reading-log count, an English description and at least one subject | DR-3 |
-| 3. Rank | Sort by count, with ties broken by work key, and take the top `CATALOG_SIZE` | DR-2, DR-4 |
-| 4. Authors | Stream the authors dump and resolve only the author keys that are needed | DR-5 |
+| 1. Count | Stream the reading-log dump (gz) and count entries per work key. Line format (checked 2026-11-04): `/works/OL..W <tab> edition key or \N <tab> shelf <tab> date` | DR-4 |
+| 2–3. Filter and rank | Stream the works dump, considering only works with a reading-log count. Keep the top `CATALOG_SIZE` that have a title, an author, at least one subject and an English description, in a heap ordered by count, with ties broken by lower work number. A line is only parsed as JSON if its count could still make the top `CATALOG_SIZE`. | DR-2, DR-3, DR-4 |
+| 4. Authors | Stream the authors dump and resolve only the author keys that are needed. Books whose authors can't be resolved are dropped. | DR-5 |
 | 5. Embed | Build the text `title / authors / subjects / description`, embed it in batches with `all-MiniLM-L6-v2`, and L2-normalise | DR-6 |
-| 6. Load | `COPY` into `book_staging`, build the indexes, then swap it with `book` in one transaction | DR-7 |
+| 6. Load | In one transaction: `COPY` into a temporary table, `TRUNCATE book`, then `INSERT … SELECT` with the `search` column built in SQL. If anything fails, the transaction rolls back and the old catalog stays. | DR-7 |
 
 - The dumps are read as streams and never fully loaded into memory. Only the reading-log counts (a dictionary of work key → int) and the selected works stay in RAM.
-- English detection (DR-3) uses a small language-detection library on the description text. The works dump doesn't record the language of descriptions.
-- Import-only dependencies (`sentence-transformers`, `torch`, the language detector) go in `requirements-import.txt`. The deployed `requirements.txt` doesn't include them, which keeps the deployed build small and fast.
+- English detection (DR-3) is a stopword heuristic: a description of at least 20 words counts as English when at least 20% of its words are common English function words. The works dump doesn't record the language of descriptions. If spot checks find many non-English descriptions, switch to a language-detection library.
+- Open Library descriptions are either a string or `{"type": "/type/text", "value": …}`. Edition notes after a `----------` rule are cut off.
+- In a 16k-work sample of the 2026-10-31 dump, 2.6% of works had a description and 1.1% passed DR-3, which suggests about 400k qualifying works in the full dump.
+- Import-only dependencies (`sentence-transformers`; the workflow installs CPU-only `torch` first) go in `requirements-import.txt`. The deployed `requirements.txt` doesn't include them, which keeps the deployed build small and fast.
 
 ## 7. Sizing (DR-2)
 
@@ -347,8 +348,7 @@ docs/
 | Real token use per `/explanations` call is higher than the ~2.5–3K estimate, which cuts calls/day below ~65 (§5.1) | Log `usage.total_tokens` per call on the first deploy | Shorten descriptions in the prompt to ~300 chars, switch to `llama-3.1-8b-instant`, or switch `LLM_BASE_URL` to Gemini |
 | Django with pgvector misbehaves on the pooler in transaction mode | First deploy: run `/search` and `/recommendations` end to end on Render. Migrations and tests already pass through the pooler (2026-10-12). | Supabase session-mode pooler |
 | Render's free service sleeps after 15 min idle; the first visit takes ~1 min (NFR-9) | Time a cold visit after the first deploy | Accept it (NFR-9) and show a loading state; or ping `/healthz` more often to keep it awake (see Render's free-tier hours) |
-| English detection lets non-English descriptions through | Spot-check 100 random imported books | Stricter confidence threshold |
-| Reading-log dump format differs from what's assumed | Inspect the first lines of the current dump | Edition count as the ranking signal |
+| English detection lets non-English descriptions through | Spot-check 100 random imported books | Raise the stopword threshold, or use a language-detection library |
 
 ## 13. Requirements traceability
 
