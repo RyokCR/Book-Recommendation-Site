@@ -75,6 +75,20 @@ class ParsingTests(SimpleTestCase):
         self.assertEqual([(b["id"], b["author_names"]) for b in kept], [("OL1W", ["Ann Author"])])
 
 
+class DedupeTests(SimpleTestCase):
+    def test_keeps_most_popular_per_title_and_author(self):
+        books = [
+            {"id": "OL1W", "title": "Pride and Prejudice", "author_names": ["Jane Austen"]},
+            {"id": "OL2W", "title": "The 100 (The 100 Series, Book 1)", "author_names": ["Kass Morgan"]},
+            {"id": "OL3W", "title": "pride and prejudice", "author_names": ["Jane  Austen"]},
+            {"id": "OL4W", "title": "The 100", "author_names": ["Kass Morgan"]},
+            {"id": "OL5W", "title": "Dog Man: Fetch-22", "author_names": ["Dav Pilkey"]},
+            {"id": "OL6W", "title": "Dog Man: Lord of the Fleas", "author_names": ["Dav Pilkey"]},
+            {"id": "OL7W", "title": "Pride and Prejudice", "author_names": ["Someone Else"]},
+        ]
+        self.assertEqual([b["id"] for b in catalog.dedupe(books)], ["OL1W", "OL2W", "OL5W", "OL6W", "OL7W"])
+
+
 class LoadTests(TestCase):
     def test_load_books_replaces_catalog(self):
         books = catalog.attach_authors(

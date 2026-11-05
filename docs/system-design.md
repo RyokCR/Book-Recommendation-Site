@@ -236,6 +236,7 @@ The import runs on GitHub Actions (`.github/workflows/import-catalog.yml`, start
 | 1. Count | Stream the reading-log dump (gz) and count entries per work key. Line format (checked 2026-11-04): `/works/OL..W <tab> edition key or \N <tab> shelf <tab> date` | DR-4 |
 | 2–3. Filter and rank | Stream the works dump, considering only works with a reading-log count. Keep the top `CATALOG_SIZE` that have a title, an author, at least one subject and an English description, in a heap ordered by count, with ties broken by lower work number. A line is only parsed as JSON if its count could still make the top `CATALOG_SIZE`. | DR-2, DR-3, DR-4 |
 | 4. Authors | Stream the authors dump and resolve only the author keys that are needed. Books whose authors can't be resolved are dropped. | DR-5 |
+| 4b. Dedupe | Keep only the most popular book per normalized title (bracketed suffixes removed) + first author, then trim to `CATALOG_SIZE`. Step 2–3 selects 10% extra to make up for this. | FR-12 |
 | 5. Embed | Build the text `title / authors / subjects / description`, embed it in batches with `all-MiniLM-L6-v2`, and L2-normalise | DR-6 |
 | 6. Load | In one transaction: `COPY` into a temporary table, `TRUNCATE book`, then `INSERT … SELECT` with the `search` column built in SQL. If anything fails, the transaction rolls back and the old catalog stays. | DR-7 |
 
@@ -254,13 +255,30 @@ The catalog size has to be measured, not estimated:
 3. Extrapolate linearly. Set `CATALOG_SIZE` so the database stays at or below **~350 MB**, about 70% of 500 MB. That leaves room for `usage_counter`, Postgres's own overhead and growth.
 4. Record the measured numbers in this section.
 
+Measured on 2026-11-05 with a 10,000-book import from the 2026-10-31 dump:
+
 | Measurement | Value |
 |---|---|
-| Bytes per book (all-in) | TBD |
-| Chosen `CATALOG_SIZE` | TBD |
-| Total DB size after import | TBD |
+| `book` total (`pg_total_relation_size`) | 58.1 MB |
+| … HNSW index on `embedding` | 19.5 MB |
+| … TOAST (long descriptions) | 17.4 MB |
+| … table rows | 11.5 MB |
+| … GIN on `subjects` | 6.6 MB |
+| … GIN on `search` | 2.1 MB |
+| … primary key + `id` pattern index + year index | 0.9 MB |
+| Whole database (`pg_database_size`) | 69.0 MB, so ~11 MB is Postgres and Supabase overhead |
+| **Bytes per book (all-in)** | **~6.1 KB** |
+| **Chosen `CATALOG_SIZE`** | **50,000**: ~305 MB for `book` + ~11 MB overhead ≈ 316 MB, under the ~350 MB target |
+| Total DB size after the full import | TBD (measure after the 50k run) |
 
-The earlier rough estimate was 50k–100k books.
+The earlier rough estimate was 50k–100k books. The real cost per book is about 4× the size of the vector alone (1.5 KB), because of the HNSW index, descriptions and the text-search indexes.
+
+Other findings from the 10k import:
+
+- **Duplicates:** 86 of 10,000 books (0.9%) shared a normalized title and first author with a more popular book. Some are real duplicates (*Pride and Prejudice* twice). Others are series volumes that Open Library titles identically (*Amulet* ×7, *Dog Man* ×9). The import keeps only the most popular per title + first author, after selecting 10% extra so the final count still reaches `CATALOG_SIZE`.
+- **Publication year:** only 31% of books have a year. Most works don't record `first_publish_date`; the year usually lives on editions, which the import doesn't download (12 GB). Known limitation for v1: books without a year are left out of year-filtered searches (FR-2) and show no year (FR-3). Fix later by taking the earliest edition year from the editions dump, if needed.
+- **Non-English titles:** some books have an English description but a non-English title (*Terre des hommes*, a Japanese title for *In the Miso Soup*). They pass DR-3, which checks the description, but searching for the English title won't find them. Accepted for v1.
+- **Covers:** 98% of books have a cover ID.
 
 ## 8. Configuration
 
@@ -274,7 +292,7 @@ All values live in Django settings and are read from environment variables where
 | `LLM_TIMEOUT_S` | 8 | Keeps explanations within the 5 s target in most cases (NFR-2) |
 | `PROMPT_VERSION` | `v1` | AI-4 |
 | `EMBED_MODEL` | `all-MiniLM-L6-v2` | Import only. Recorded for AI-4. |
-| `CATALOG_SIZE` | TBD (§7) | Import only |
+| `CATALOG_SIZE` | 50,000 (§7) | Import only; the `catalog_size` input of the import workflow |
 | `RATE_LIMIT_PER_MIN` | 10 | Per IP, recommendation and explanation requests combined |
 | `LLM_DAILY_TOKEN_QUOTA` | 180,000 | About 90% of the 200K tokens/day limit for `gpt-oss-120b` (§5.1) |
 | `K`, `W`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `DUP_SIM`, `ATTRIBUTION_MIN_SIM` | see ranking doc | Ranking parameters |

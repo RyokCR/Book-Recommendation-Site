@@ -32,7 +32,8 @@ class Command(BaseCommand):
         step(f"reading log: {len(counts):,} works with entries")
 
         with catalog.open_dump(paths["works"]) as lines:
-            books = catalog.select_works(lines, counts, size)
+            # 10% extra covers duplicates and unresolved authors (~1% each in the 10k run).
+            books = catalog.select_works(lines, counts, size + size // 10)
         step(f"works: {len(books):,} selected (DR-3 filter, ranked by reading-log count)")
 
         wanted = {key for book in books for key in book["author_keys"]}
@@ -40,6 +41,8 @@ class Command(BaseCommand):
             names = catalog.author_names(lines, wanted)
         books = catalog.attach_authors(books, names)
         step(f"authors: {len(names):,} resolved, {len(books):,} books with at least one author")
+        books = catalog.dedupe(books)[:size]
+        step(f"dedupe: {len(books):,} books after removing duplicate title + author")
         if not books:
             raise CommandError("No books selected; nothing loaded.")
 

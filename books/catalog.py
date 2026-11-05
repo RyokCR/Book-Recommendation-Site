@@ -135,6 +135,29 @@ def attach_authors(books, names):
     return kept
 
 
+def _normalize(text):
+    text = re.split(r"[(\[]", text.lower(), maxsplit=1)[0]  # drop "(Series, Book 1)", "[collection/set]"
+    return " ".join(re.findall(r"\w+", text))
+
+
+def dedupe(books):
+    """Keep the first (most popular) book per normalized title + first author (FR-12).
+
+    Open Library often has several works for one book ("Pride and Prejudice" twice), and
+    sometimes titles every volume of a series the same ("Amulet" x7). Both would show up
+    as identical results, so only the most popular is kept. Subtitles after ":" are kept,
+    so "Dog Man: Fetch-22" and "Dog Man: Lord of the Fleas" stay separate.
+    """
+    seen = set()
+    kept = []
+    for book in books:
+        key = (_normalize(book["title"]), _normalize(book["author_names"][0]))
+        if key not in seen:
+            seen.add(key)
+            kept.append(book)
+    return kept
+
+
 def embedding_text(book):
     # Short, high-signal fields first: MiniLM truncates long inputs (DR-6).
     return (
