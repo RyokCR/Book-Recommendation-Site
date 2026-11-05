@@ -16,7 +16,7 @@ concurrency: import-catalog
 jobs:
   import:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 360  # GitHub's maximum for hosted runners
     env:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SECRET_KEY: import-only
@@ -32,13 +32,35 @@ jobs:
         run: |
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt -r requirements-import.txt
+      # archive.org can be slow (~250 KB/s on one connection), so downloads are parallel and
+      # resumable: the dumps folder, including partial files, is cached even when a run fails,
+      # and the next run continues from there.
+      - name: Restore dumps from cache
+        uses: actions/cache/restore@v4
+        with:
+          path: dumps
+          key: dumps-${{ inputs.dump_date }}-${{ github.run_id }}
+          restore-keys: dumps-${{ inputs.dump_date }}-
       - name: Download dumps
+        id: download
+        timeout-minutes: 300  # stop before the job limit so the cache step below still runs
         run: |
+          sudo apt-get update -q > /dev/null && sudo apt-get install -y -q aria2 > /dev/null
           mkdir -p dumps
           for name in reading-log authors works; do
             file="ol_dump_${name}_${DUMP_DATE}.txt.gz"
-            curl -fL --retry 5 --retry-delay 15 -C - -o "dumps/$file" "https://archive.org/download/ol_dump_${DUMP_DATE}/$file"
+            if [ -f "dumps/$file.done" ]; then echo "$file already downloaded"; continue; fi
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            aria2c -c -x 8 -s 8 -k 20M --max-tries=0 --retry-wait=15 --summary-interval=60 \
+              --console-log-level=warn -d dumps -o "$file" "https://archive.org/download/ol_dump_${DUMP_DATE}/$file"
+            gzip -t "dumps/$file" && touch "dumps/$file.done"
           done
           ls -lh dumps
+      - name: Save dumps to cache
+        if: always() && steps.download.outputs.changed == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dumps
+          key: dumps-${{ inputs.dump_date }}-${{ github.run_id }}
       - name: Import
         run: python manage.py import_catalog --dump-dir dumps --dump-date "$DUMP_DATE" --size "$CATALOG_SIZE"

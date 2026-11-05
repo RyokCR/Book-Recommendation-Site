@@ -229,7 +229,7 @@ The tokens-per-day limit binds before the request limits, so the global quota co
 
 ## 6. Offline import (`manage.py import_catalog`)
 
-The import runs on GitHub Actions (`.github/workflows/import-catalog.yml`, started by hand with **Run workflow**), because downloading the 4.7 GB of dumps on the developer's network is too slow. The workflow downloads the works, authors and reading-log dumps from archive.org (`archive.org/download/ol_dump_<date>/`), then runs the command against `DATABASE_URL`, stored as a repository secret. Each run rebuilds the catalog from scratch (DR-7). The parsing and loading code lives in `books/catalog.py`, so it can be tested without the embedding model.
+The import runs on GitHub Actions (`.github/workflows/import-catalog.yml`, started by hand with **Run workflow**), because downloading the 4.7 GB of dumps on the developer's network is too slow. The workflow downloads the works, authors and reading-log dumps from archive.org (`archive.org/download/ol_dump_<date>/`), then runs the command against `DATABASE_URL`, stored as a repository secret. archive.org served GitHub's runner at only ~250 KB/s (first run, 2026-11-04, timed out after 3 hours), so the workflow downloads over 8 parallel connections with `aria2c` and saves the `dumps` folder to the GitHub Actions cache even when a run fails. The next run resumes partial files, and once all three dumps are complete, later runs skip the download. Each run rebuilds the catalog from scratch (DR-7). The parsing and loading code lives in `books/catalog.py`, so it can be tested without the embedding model.
 
 | Step | What it does | Requirements |
 |---|---|---|
