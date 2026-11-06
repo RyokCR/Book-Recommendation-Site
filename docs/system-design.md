@@ -269,14 +269,14 @@ Measured on 2026-11-05 with a 10,000-book import from the 2026-10-31 dump:
 | Whole database (`pg_database_size`) | 69.0 MB, so ~11 MB is Postgres and Supabase overhead |
 | **Bytes per book (all-in)** | **~6.1 KB** |
 | **Chosen `CATALOG_SIZE`** | **50,000**: ~305 MB for `book` + ~11 MB overhead ≈ 316 MB, under the ~350 MB target |
-| Total DB size after the full import | TBD (measure after the 50k run) |
+| Total DB size after the full import (2026-11-05) | **269.1 MB** for 50,000 books: `book` 258.1 MB (HNSW 97.7 MB, TOAST 82.9 MB, rows 54.6 MB, GIN on `subjects` 12.2 MB, GIN on `search` 6.4 MB, other indexes 4.2 MB), ~5.4 KB per book. About 230 MB of the 500 MB limit is still free. |
 
 The earlier rough estimate was 50k–100k books. The real cost per book is about 4× the size of the vector alone (1.5 KB), because of the HNSW index, descriptions and the text-search indexes.
 
 Other findings from the 10k import:
 
 - **Duplicates:** 86 of 10,000 books (0.9%) shared a normalized title and first author with a more popular book. Some are real duplicates (*Pride and Prejudice* twice). Others are series volumes that Open Library titles identically (*Amulet* ×7, *Dog Man* ×9). The import keeps only the most popular per title + first author, after selecting 10% extra so the final count still reaches `CATALOG_SIZE`.
-- **Publication year:** only 31% of books have a year. Most works don't record `first_publish_date`; the year usually lives on editions, which the import doesn't download (12 GB). Known limitation for v1: books without a year are left out of year-filtered searches (FR-2) and show no year (FR-3). Fix later by taking the earliest edition year from the editions dump, if needed.
+- **Publication year:** only 31% of books have a year (29% in the 50k catalog). Most works don't record `first_publish_date`; the year usually lives on editions, which the import doesn't download (12 GB). Known limitation for v1: books without a year are left out of year-filtered searches (FR-2) and show no year (FR-3). Fix later by taking the earliest edition year from the editions dump, if needed.
 - **Non-English titles:** some books have an English description but a non-English title (*Terre des hommes*, a Japanese title for *In the Miso Soup*). They pass DR-3, which checks the description, but searching for the English title won't find them. Accepted for v1.
 - **Covers:** 98% of books have a cover ID.
 
