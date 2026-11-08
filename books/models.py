@@ -19,12 +19,16 @@ class Book(models.Model):
     popularity = models.IntegerField()  # reading-log count (DR-4)
     embedding = VectorField(dimensions=384)  # L2-normalised at import
     search = SearchVectorField()  # built at import
+    search_text = models.TextField(default="")  # lower(unaccent(title + authors)), typo fallback; built at import
+    genres = ArrayField(models.TextField(), default=list)  # keys from books/genres.py (FR-2); built at import
 
     class Meta:
         db_table = "book"
         indexes = [
             GinIndex(fields=["search"], name="book_search_gin"),
             GinIndex(fields=["subjects"], name="book_subjects_gin"),
+            GinIndex(fields=["genres"], name="book_genres_gin"),
+            GinIndex(fields=["search_text"], name="book_search_text_trgm", opclasses=["gin_trgm_ops"]),
             models.Index(fields=["first_publish_year"], name="book_year_idx"),
             HnswIndex(name="book_embedding_hnsw", fields=["embedding"], opclasses=["vector_ip_ops"]),
         ]

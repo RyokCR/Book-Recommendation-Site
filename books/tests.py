@@ -4,6 +4,7 @@ from django.test import SimpleTestCase, TestCase
 from pgvector.django import MaxInnerProduct
 
 from books import catalog
+from books.genres import genres_for
 from books.models import Book
 
 ENGLISH = (
@@ -44,6 +45,10 @@ class ParsingTests(SimpleTestCase):
         self.assertEqual(book["subjects"], ["fantasy", "magic"])  # lowercased, deduplicated
         self.assertEqual(book["first_publish_year"], 1997)
         self.assertEqual(book["cover_id"], 42)
+        self.assertEqual(book["genres"], ["fantasy"])
+
+    def test_parse_work_drops_future_years(self):
+        self.assertIsNone(catalog.parse_work(work(1, first_publish_date="9999"))["first_publish_year"])
 
     def test_parse_work_accepts_plain_string_description(self):
         self.assertIsNotNone(catalog.parse_work(work(1, description=None) | {"description": ENGLISH}))
@@ -75,6 +80,27 @@ class ParsingTests(SimpleTestCase):
         self.assertEqual([(b["id"], b["author_names"]) for b in kept], [("OL1W", ["Ann Author"])])
 
 
+class GenreTests(SimpleTestCase):
+    def test_whole_word_matching(self):
+        self.assertEqual(genres_for(["fiction, fantasy, general"]), ["fantasy"])
+        self.assertEqual(genres_for(["smart cities", "partying"]), [])  # no "art" inside other words
+        self.assertEqual(genres_for(["art, modern"]), ["arts-hobbies"])
+
+    def test_excludes_apply_per_subject(self):
+        self.assertEqual(genres_for(["science fiction"]), ["science-fiction"])  # not "science"
+        self.assertEqual(genres_for(["history, fiction"]), [])  # not "history"
+        self.assertEqual(genres_for(["history, fiction", "world history"]), ["history"])
+        self.assertEqual(genres_for(["young adult fiction", "juvenile fiction"]), ["children", "young-adult"])
+
+    def test_false_matches_found_in_the_catalog(self):
+        # From the 2026-11-08 genre report on the 50k catalog.
+        self.assertEqual(genres_for(["english literature, history and criticism"]), ["classics"])
+        self.assertEqual(genres_for(["political science", "social science", "military art and science"]), [])
+        self.assertEqual(genres_for(["loss (psychology)"]), [])
+        self.assertEqual(genres_for(["psychology"]), ["self-help"])
+        self.assertEqual(genres_for(["natural history"]), ["science"])
+
+
 class DedupeTests(SimpleTestCase):
     def test_keeps_most_popular_per_title_and_author(self):
         books = [
@@ -104,6 +130,7 @@ class LoadTests(TestCase):
         nearest = Book.objects.order_by(MaxInnerProduct("embedding", [0.0, 1.0] + [0.0] * 382)).first()
         self.assertEqual(nearest.id, "OL2W")
         self.assertEqual(Book.objects.filter(search="author").count(), 1)  # author names are searchable
+        self.assertEqual(Book.objects.get(id="OL1W").genres, ["fantasy"])
         self.assertEqual(catalog.catalog_stats()[0], 2)
 
 
@@ -115,3 +142,27 @@ class SmokeTests(TestCase):
 
     def test_index(self):
         self.assertEqual(self.client.get("/").status_code, 200)
+
+
+class SearchColumnTests(TestCase):
+    """The search columns built by load_books (docs/search-design.md §3)."""
+
+    def setUp(self):
+        books = catalog.attach_authors([catalog.parse_work(work(1))], {"OL1A": "Gabriel García Márquez"})
+        books[0].update(title="Cien años de soledad", popularity=1)
+        catalog.load_books(books, [[1.0] + [0.0] * 383])
+
+    def search(self, text):
+        from django.db import connection
+
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT count(*) FROM book WHERE search @@ websearch_to_tsquery('english', unaccent(%s))", [text])
+            return cursor.fetchone()[0]
+
+    def test_accents_are_folded_in_title_and_author(self):
+        self.assertEqual(self.search("garcia marquez"), 1)
+        self.assertEqual(self.search("Márquez"), 1)
+        self.assertEqual(self.search("anos soledad"), 1)
+
+    def test_search_text_for_typo_fallback(self):
+        self.assertEqual(Book.objects.get(id="OL1W").search_text, "cien anos de soledad gabriel garcia marquez")

@@ -8,8 +8,11 @@ import heapq
 import json
 import re
 from collections import Counter
+from datetime import date
 
 from django.db import connection, transaction
+
+from books.genres import genres_for
 
 # Common English function words. A description counts as English when enough of its
 # words are in this set (DR-3).
@@ -72,6 +75,7 @@ def parse_work(data):
     if not (title and subjects and author_keys and is_english(description)):
         return None
     year = _YEAR.search(data.get("first_publish_date") or "")
+    year = int(year.group(1)) if year else None
     covers = [c for c in data.get("covers") or [] if isinstance(c, int) and c > 0]
     return {
         "id": data["key"].rsplit("/", 1)[-1],
@@ -79,7 +83,9 @@ def parse_work(data):
         "author_keys": list(dict.fromkeys(author_keys)),
         "description": description,
         "subjects": subjects,
-        "first_publish_year": int(year.group(1)) if year else None,
+        "genres": genres_for(subjects),
+        # Future years (the dump has 9999) are data errors (docs/search-design.md §3).
+        "first_publish_year": year if year and year <= date.today().year else None,
         "cover_id": covers[0] if covers else None,
     }
 
@@ -166,8 +172,16 @@ def embedding_text(book):
     )
 
 
-_COLUMNS = ["id", "title", "author_keys", "author_names", "description", "subjects",
+_COLUMNS = ["id", "title", "author_keys", "author_names", "description", "subjects", "genres",
             "first_publish_year", "cover_id", "popularity", "embedding"]
+
+# docs/search-design.md §3: one text-search config for title and authors, equal weight, accents
+# folded; search_text feeds the pg_trgm typo fallback.
+_SEARCH_SQL = (
+    "setweight(to_tsvector('english', unaccent(title)), 'A') || "
+    "setweight(to_tsvector('english', unaccent(array_to_string(author_names, ' '))), 'A')"
+)
+_SEARCH_TEXT_SQL = "lower(unaccent(title || ' ' || array_to_string(author_names, ' ')))"
 
 
 def load_books(books, embeddings):
@@ -177,20 +191,18 @@ def load_books(books, embeddings):
         cursor.execute("DROP TABLE IF EXISTS book_load")
         cursor.execute(
             "CREATE TEMP TABLE book_load (id text, title text, author_keys text[], author_names text[], "
-            "description text, subjects text[], first_publish_year int, cover_id int, popularity int, "
-            "embedding text) ON COMMIT DROP"
+            "description text, subjects text[], genres text[], first_publish_year int, cover_id int, "
+            "popularity int, embedding text) ON COMMIT DROP"
         )
         with cursor.copy(f"COPY book_load ({', '.join(_COLUMNS)}) FROM STDIN") as copy:
-            copy.set_types(["text", "text", "text[]", "text[]", "text", "text[]", "int4", "int4", "int4", "text"])
+            copy.set_types(["text", "text", "text[]", "text[]", "text", "text[]", "text[]", "int4", "int4", "int4", "text"])
             for book, vector in zip(books, embeddings, strict=True):
                 values = [book[c] for c in _COLUMNS[:-1]]
                 copy.write_row([*values, "[" + ",".join(f"{x:.6f}" for x in vector) + "]"])
         cursor.execute("TRUNCATE book")
         cursor.execute(
-            f"INSERT INTO book ({', '.join(_COLUMNS)}, search) "
-            f"SELECT {', '.join(_COLUMNS[:-1])}, embedding::vector, "
-            "setweight(to_tsvector('english', title), 'A') || "
-            "setweight(to_tsvector('simple', array_to_string(author_names, ' ')), 'B') "
+            f"INSERT INTO book ({', '.join(_COLUMNS)}, search, search_text) "
+            f"SELECT {', '.join(_COLUMNS[:-1])}, embedding::vector, {_SEARCH_SQL}, {_SEARCH_TEXT_SQL} "
             "FROM book_load"
         )
 

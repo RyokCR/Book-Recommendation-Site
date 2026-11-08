@@ -110,26 +110,43 @@ About 20 curated genres, defined in `books/genres.py` as `key → (label, includ
 | `fantasy` | Fantasy | fantasy, magic, dragons, wizards | |
 | `science-fiction` | Science fiction | science fiction, dystopias, space flight | |
 | `mystery` | Mystery & detective | mystery, detective | |
-| `thriller` | Thriller & suspense | thriller, suspense | |
+| `thriller` | Thriller & suspense | thriller, thrillers, suspense | |
 | `romance` | Romance | romance, love stories | |
-| `historical-fiction` | Historical fiction | historical fiction, fiction, historical | |
+| `historical-fiction` | Historical fiction | historical fiction, "fiction, historical" | |
 | `horror` | Horror | horror, ghost stories | |
 | `humor` | Humor | humorous, humor | |
 | `children` | Children's | children's, juvenile | young adult |
 | `young-adult` | Young adult | young adult | |
-| `comics` | Comics & graphic novels | comic, graphic novel | |
+| `comics` | Comics & graphic novels | comic, comics, graphic novel(s) | |
 | `classics` | Classics & literature | classics, english literature, american literature | |
-| `biography` | Biography & memoir | biography, autobiography, memoir | |
-| `history` | History | history | fiction |
-| `science` | Science & nature | science, nature, physics, biology | science fiction |
-| `self-help` | Self-help & psychology | self-help, psychology, success | |
+| `biography` | Biography & memoir | biography, autobiography, memoir(s) | |
+| `history` | History | history | fiction, criticism, natural history |
+| `science` | Science & nature | science, nature, natural history, physics, biology | science fiction, political science, social science, military |
+| `self-help` | Self-help & psychology | self-help, psychology, success | "(psychology)" qualifiers such as *loss (psychology)*, which tag themes on novels |
 | `business` | Business & economics | business, economics, management, finance | |
 | `philosophy-religion` | Philosophy & religion | philosophy, religion, christianity | |
 | `poetry-drama` | Poetry & drama | poetry, drama, plays | |
-| `arts-hobbies` | Cooking, art & hobbies | cooking, art, music, crafts | |
+| `arts-hobbies` | Cooking, art & hobbies | cooking, art, music, crafts | military |
 
 - The UI shows the genres as a select list with book counts, computed once per import.
-- The patterns get checked against real subjects before the import that applies them: number of books per genre, plus a sample of matched subjects for each, to catch false matches.
+- `manage.py genre_report` shows books per genre and the most common matched subjects for each, computed from the current catalog's `subjects`. The 2026-11-08 run on the 50k catalog found the false matches now listed under Exclude (*history and criticism*, *political science*, *social science*, *military art and science*, *loss (psychology)*). See §6.1.1 for the resulting counts.
+
+#### 6.1.1 Genre counts
+
+`genre_report` on the 50k catalog, 2026-11-08, after the excludes above. A book can have several genres. 8,183 books (16%) have none, mostly literary fiction with only general subjects.
+
+| Genre | Books | | Genre | Books |
+|---|---|---|---|---|
+| Children's | 11,728 | | Self-help & psychology | 2,009 |
+| Romance | 11,640 | | Horror | 1,952 |
+| History | 6,078 | | Humor | 1,851 |
+| Fantasy | 5,120 | | Philosophy & religion | 1,744 |
+| Mystery & detective | 4,442 | | Business & economics | 1,727 |
+| Thriller & suspense | 3,312 | | Science & nature | 1,468 |
+| Science fiction | 3,110 | | Cooking, art & hobbies | 1,425 |
+| Biography & memoir | 3,091 | | Young adult | 1,367 |
+| Historical fiction | 2,374 | | Poetry & drama | 1,285 |
+| Classics & literature | 2,076 | | Comics & graphic novels | 1,245 |
 
 ### 6.2 Year range
 
