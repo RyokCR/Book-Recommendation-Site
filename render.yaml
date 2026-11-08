@@ -3,6 +3,7 @@ services:
     name: book-recommendations
     runtime: python
     plan: free
+    region: virginia  # same region as Supabase (us-east-1), search-design.md §8
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
     startCommand: gunicorn config.wsgi --bind 0.0.0.0:$PORT
     healthCheckPath: /healthz

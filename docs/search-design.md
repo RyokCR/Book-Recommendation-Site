@@ -1,6 +1,6 @@
 # Search Design — Catalog Search & Autocomplete
 
-Status: Draft v0.1 · Last updated: 2026-11-07
+Status: Approved v1.0 · Last updated: 2026-11-08
 
 Covers FR-1 to FR-6 and NFR-1 in [requirements.md](requirements.md). It extends [system-design.md](system-design.md) §2.1, §2.4, §3 and §4.1, and replaces them where they differ.
 
@@ -170,14 +170,16 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 `manage.py eval_search` runs the cases against the real catalog and prints pass or fail for each query. It's used to tune the ranking constant and the fallback threshold, and re-run after each import.
 
-## 10. Proposed defaults to confirm
+## 10. Decisions
 
-| # | Decision | Proposed default |
+Confirmed by the developer on 2026-11-08:
+
+| # | Decision | Choice |
 |---|---|---|
-| 1 | Typo fallback (§4.2) | Include it |
+| 1 | Typo fallback (§4.2) | Included |
 | 2 | Genre list (§6.1) | The 20 genres above, adjusted after checking against real subjects |
-| 3 | Books without a year under a year filter (§6.2) | Exclude them, with a note in the results |
-| 4 | Move the Render service to Virginia (§8) | Yes. Recreate it from the blueprint, then update `SITE_URL` |
+| 3 | Books without a year under a year filter (§6.2) | Excluded, with a note in the results |
+| 4 | Render region (§8) | Recreate the service in Virginia, then update `SITE_URL` |
 
 ## 11. Requirements traceability
 
