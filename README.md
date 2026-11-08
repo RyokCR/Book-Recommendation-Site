@@ -2,7 +2,7 @@
 
 Search an Open Library catalog and get recommendations from books you like, with LLM explanations. Django on Render, Postgres + pgvector on Supabase.
 
-Docs: [requirements](docs/requirements.md) · [system design](docs/system-design.md) · [ranking](docs/recommendation-ranking.md)
+Docs: [requirements](docs/requirements.md) · [system design](docs/system-design.md) · [ranking](docs/recommendation-ranking.md) · [search](docs/search-design.md)
 
 ## Local development
 

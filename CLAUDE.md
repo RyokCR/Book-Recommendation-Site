@@ -1,0 +1,56 @@
+# Book Recommendation Site
+
+Portfolio project: search an Open Library catalog and get book recommendations from books you like, with an LLM explaining each one. Must run at $0/month.
+
+## Read before changing behaviour
+
+The design is written down; code follows the docs, and the docs get updated in the same change when the design changes.
+
+- `docs/requirements.md`: requirements (FR-, DR-, NFR-, AI- IDs) and resolved questions Q1–Q5 with reasoning.
+- `docs/system-design.md`: architecture, DB entities, endpoints, import, sizing (§7), config, risks.
+- `docs/recommendation-ranking.md`: candidate pool and blended mean/max scoring, attribution, "show more".
+- `docs/search-design.md`: full-text search, ranking, typo fallback, genres, autocomplete.
+
+Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments where code implements them.
+
+## Stack
+
+- Django 6.1, one app `books`. Django templates + htmx. No JSON API, no JS build step.
+- Postgres + pgvector on **Supabase** free tier (500 MB, pauses after 7 days without DB activity).
+- Hosted on **Render** free tier (gunicorn + WhiteNoise, `render.yaml`). Sleeps after 15 min idle.
+- Embeddings: `all-MiniLM-L6-v2` (384 dims), computed **only** during the offline import. No embedding at request time.
+- LLM for explanations: Groq through the `openai` SDK with a configurable `base_url` (not built yet).
+
+## Layout
+
+- `config/settings.py`: reads env vars, plus `.env.local` (git-ignored) for local development.
+- `books/models.py`: `Book` (the whole catalog, one table) and `UsageCounter` (rate limits).
+- `books/catalog.py`: dump parsing, selection, dedupe and the catalog load. Pure functions, testable without torch.
+- `books/management/commands/import_catalog.py`: the import command (needs `requirements-import.txt`).
+- `books/tests.py`: all tests.
+- `.github/workflows/import-catalog.yml`: runs the import on GitHub Actions (manual **Run workflow**).
+- `.github/workflows/supabase-keep-alive.yml`: pings `/healthz` twice a week so Supabase doesn't pause.
+
+## Commands
+
+```bash
+python manage.py test --keepdb      # --keepdb is required: through the Supabase pooler, Django can't drop the test DB
+python manage.py migrate
+python manage.py runserver
+```
+
+The catalog import is not run locally. It runs on GitHub Actions, which downloads ~4.7 GB of dumps from archive.org (cached between runs), with `catalog_size` = 50000 (system-design §7).
+
+## Database rules
+
+- Connect through Supabase's **transaction pooler** (port 6543). Keep `DISABLE_SERVER_SIDE_CURSORS = True`.
+- The catalog is static between imports. Column changes that derive from dump data (e.g. `search`) are filled by the import, not by data migrations.
+- `unaccent()` isn't immutable, so values using it are computed at import, not as generated columns or expression indexes.
+- Stay within the size budget: ~350 MB target out of 500 MB. Current: 269 MB for 50k books (~5.4 KB/book).
+
+## Conventions
+
+- Prefer the simplest thing that meets the requirement. Mark deliberate shortcuts with a `ponytail:` comment that names the limit and the upgrade path.
+- No new runtime dependency when a few lines of stdlib will do. Import-only dependencies go in `requirements-import.txt`.
+- Secrets live only in Render env vars, GitHub secrets and `.env.local`. Never commit them.
+- Commit only when asked. Work on a branch for features; `main` is what Render deploys.

@@ -1,0 +1,194 @@
+# Search Design — Catalog Search & Autocomplete
+
+Status: Draft v0.1 · Last updated: 2026-11-07
+
+Covers FR-1 to FR-6 and NFR-1 in [requirements.md](requirements.md). It extends [system-design.md](system-design.md) §2.1, §2.4, §3 and §4.1, and replaces them where they differ.
+
+## 1. Goals
+
+- A visitor finds a known book by typing its title, its author, or both (FR-1).
+- Popular books come first when several match.
+- Accents, small typos and partial words while typing don't stop a book from being found.
+- The genre and year filters narrow the results (FR-2), and work without a text query too, as a browse mode.
+- Search responds in under 1 s at p95 (NFR-1).
+
+Not a goal: searching by topic or description ("books about dragons"). That's what recommendations are for.
+
+## 2. Findings from the 50k catalog
+
+Probe run on 2026-11-07 against the 2026-10-31 import, using the current `search` column (title `english` weight A, authors `simple` weight B), `websearch_to_tsquery('english', …)`, ordered by `ts_rank` with popularity as the tiebreaker.
+
+| Query | Top results | Problem |
+|---|---|---|
+| `harry potter` | Harry Potter books, best first | — |
+| `the hobbit`, `hobbit` | Tolkien's *The Hobbit* first | — |
+| `sapiens` | *Sapiens* first | — |
+| `tolkien` | Books *about* Tolkien first; *The Hobbit* not in the top 3 | Title outranks author, and popularity only breaks exact ties |
+| `dune` | *Dune, Dune Messiah, Children of Dune* (70 readers) before *Dune* (4,506) | Same |
+| `garcia marquez` | 0 results | The catalog spells it *García Márquez*; no accent folding |
+| `hobit` | 0 results | No typo tolerance |
+| `the` | 0 results | Stopword-only queries become an empty query |
+| `orwell 1984` | Only *SparkNotes for 1984* | The book is titled *Nineteen Eighty-Four*. Not addressed. |
+
+Other findings:
+- **Mixed text-search configurations are a bug.** Titles are indexed with `english` (stemmed) and authors with `simple` (not stemmed), but the query is parsed with `english`. Any author name the English stemmer changes fails to match: for example, "Hughes" is stemmed to `hugh`, while the index holds `hughes`.
+- **Subjects are noisy:** 92,753 distinct values, a median of 9 per book. Many are not genres (*fiction, general*, *large type books*, *new york times bestseller*).
+- **Years:** 29% of books have one. The range includes bad values (max 9999).
+- **Extensions:** `unaccent` and `pg_trgm` are both available on Supabase.
+- **Speed:** 250–1,900 ms per query measured from the developer's machine. That includes the network delay to Supabase (us-east-1), so it isn't representative of the server.
+
+## 3. Data changes (import + migration)
+
+| Change | Detail |
+|---|---|
+| `search` (rebuilt) | `setweight(to_tsvector('english', unaccent(title)), 'A') \|\| setweight(to_tsvector('english', unaccent(array_to_string(author_names, ' '))), 'A')`. One configuration for both parts, so query and index always stem the same way. Title and author have equal weight. |
+| `search_text` (new, `text`) | `lower(unaccent(title \|\| ' ' \|\| array_to_string(author_names, ' ')))`, for the typo fallback (§5). |
+| GIN trigram index on `search_text` | `gin_trgm_ops`. Estimated 10–15 MB; ~230 MB is free. |
+| `genres` (new, `text[]`) + GIN index | Genre keys from §6.1, computed at import from `subjects`. |
+| `first_publish_year` cleanup | Years after the import year are stored as `NULL`. |
+| Migration | Enables `unaccent` and `pg_trgm`, adds the two columns and two indexes. |
+
+`unaccent()` isn't marked immutable in Postgres, so these values can't be generated columns or expression indexes. The import computes them, the same way it already builds `search`. After the migration, one import run fills them.
+
+## 4. Matching and ranking
+
+### 4.1 Full-text match (main path)
+
+```sql
+WITH q AS (SELECT websearch_to_tsquery('english', unaccent(%(q)s)) AS ts)
+SELECT id, title, author_names, first_publish_year, cover_id, count(*) OVER () AS total
+FROM book, q
+WHERE search @@ q.ts
+  AND (%(genre)s IS NULL OR genres @> ARRAY[%(genre)s])
+  AND (%(year_from)s IS NULL OR first_publish_year >= %(year_from)s)
+  AND (%(year_to)s IS NULL OR first_publish_year <= %(year_to)s)
+ORDER BY ts_rank(search, q.ts) * ln(2 + popularity) DESC, id
+LIMIT 20 OFFSET %(offset)s;
+```
+
+- `websearch_to_tsquery` supports `"exact phrase"` and `-excluded` words, and never raises a syntax error on user input.
+- **Ranking:** text relevance × `ln(2 + popularity)`. The log keeps a 65,000-reader bestseller from burying a much better text match. The `2` keeps books with very few readers above zero. The final constant gets tuned against the test set (§9).
+- `id` as the last sort key makes paging stable.
+
+### 4.2 No-match fallback (typos and stopword-only queries)
+
+Used when the query has no searchable words left after stopwords are removed (`numnode(ts) = 0`, e.g. `the`), or when §4.1 returns no rows on page 1.
+
+```sql
+SELECT id, title, author_names, first_publish_year, cover_id
+FROM book
+WHERE lower(unaccent(%(q)s)) <% search_text      -- word_similarity above pg_trgm.word_similarity_threshold
+  AND <same filters as §4.1>
+ORDER BY word_similarity(lower(unaccent(%(q)s)), search_text) DESC, popularity DESC, id
+LIMIT 20;
+```
+
+- `word_similarity` compares the query with the best-matching run of words in `search_text`, so `hobit` matches "the hobbit j r r tolkien" and `tolkein` matches the author.
+- The page says **"No exact matches. Showing close matches for '…'"** above these results.
+- Only the first page of 20 is shown. A fuzzy result list longer than that isn't useful.
+- The threshold starts at the `pg_trgm` default (0.6) and is tuned with the test set.
+
+### 4.3 Nothing found (FR-5)
+
+If both paths return nothing: "No books found for '…'". Then a hint: check the spelling, try the author's name, or remove filters (the last only when filters are set).
+
+## 5. Autocomplete (`GET /suggest`, FR-6)
+
+- Input: `q`, 2–100 characters. Fired by htmx on `input changed delay:250ms`.
+- The words are extracted with `\w+` (after `unaccent`), so no `tsquery` syntax gets through. All but the last are joined with `&`, and the last gets `:*` (prefix match): `harry pot` → `harry & pot:*`.
+- Same ranking as §4.1, `LIMIT 8`, returning title, first author, year and an "add" button.
+- No typo fallback while typing; partial words would trigger too many fuzzy matches. Stopword-only input (`the`) returns nothing until more is typed.
+
+## 6. Filters (FR-2)
+
+### 6.1 Genres
+
+About 20 curated genres, defined in `books/genres.py` as `key → (label, include patterns, exclude patterns)`. A book gets a genre when any of its subjects contains an include pattern as a whole word or phrase, and that subject contains no exclude pattern. The import stores the matching keys in `book.genres`.
+
+| Key | Label | Include patterns | Exclude |
+|---|---|---|---|
+| `fantasy` | Fantasy | fantasy, magic, dragons, wizards | |
+| `science-fiction` | Science fiction | science fiction, dystopias, space flight | |
+| `mystery` | Mystery & detective | mystery, detective | |
+| `thriller` | Thriller & suspense | thriller, suspense | |
+| `romance` | Romance | romance, love stories | |
+| `historical-fiction` | Historical fiction | historical fiction, fiction, historical | |
+| `horror` | Horror | horror, ghost stories | |
+| `humor` | Humor | humorous, humor | |
+| `children` | Children's | children's, juvenile | young adult |
+| `young-adult` | Young adult | young adult | |
+| `comics` | Comics & graphic novels | comic, graphic novel | |
+| `classics` | Classics & literature | classics, english literature, american literature | |
+| `biography` | Biography & memoir | biography, autobiography, memoir | |
+| `history` | History | history | fiction |
+| `science` | Science & nature | science, nature, physics, biology | science fiction |
+| `self-help` | Self-help & psychology | self-help, psychology, success | |
+| `business` | Business & economics | business, economics, management, finance | |
+| `philosophy-religion` | Philosophy & religion | philosophy, religion, christianity | |
+| `poetry-drama` | Poetry & drama | poetry, drama, plays | |
+| `arts-hobbies` | Cooking, art & hobbies | cooking, art, music, crafts | |
+
+- The UI shows the genres as a select list with book counts, computed once per import.
+- The patterns get checked against real subjects before the import that applies them: number of books per genre, plus a sample of matched subjects for each, to catch false matches.
+
+### 6.2 Year range
+
+- `year_from`, `year_to`: integers, 0–current year, with `year_from ≤ year_to`.
+- Books without a year are excluded when either bound is set (71% of the catalog). The results header then says: "Books without a known year are hidden by the year filter."
+
+### 6.3 Browse mode
+
+With an empty `q` but a genre and/or a year set, the results are the filtered books ordered by `popularity DESC, id`. With an empty `q` and no filters, the page shows only the search box.
+
+## 7. Results and paging (FR-3)
+
+- 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
+- Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
+- With an `HX-Request` header, `/search` returns only the results block. The search form also works without JavaScript as a normal GET form, and its URL can be bookmarked and shared.
+
+## 8. Performance (NFR-1)
+
+- **Put the Render service in Virginia (us-east),** the same region as Supabase (us-east-1). The current service is in Oregon, the default, which adds a cross-country round trip to every query. Render can't move a service, so this means recreating it from the blueprint with `region: virginia` in `render.yaml`. The URL changes, so `SITE_URL` must be updated.
+- All search paths use indexes: GIN on `search`, GIN trigram on `search_text`, GIN on `genres`, B-tree on `first_publish_year`.
+- `count(*) OVER ()` counts all matches for the "About N books" line. At 50k books this is cheap. If it becomes slow, show "more than 1,000" instead of an exact count.
+- **Check:** time 20 typical searches and suggestions against the deployed site; p95 must be under 1 s.
+
+## 9. Search test set
+
+`eval/search_cases.json` holds queries with the book expected in the top 3 (by work ID), including:
+
+| Query | Expected in the top 3 |
+|---|---|
+| `harry potter` | *Harry Potter and the Philosopher's Stone* |
+| `tolkien` | *The Hobbit* |
+| `dune` | *Dune* (not the box set) |
+| `garcia marquez` | *One Hundred Years of Solitude* (if in the catalog) |
+| `hobit` | *The Hobbit* (fallback) |
+| `pride prejudice` | *Pride and Prejudice* |
+| `sapiens` | *Sapiens* |
+| `the` | Any result (fallback, no error) |
+
+`manage.py eval_search` runs the cases against the real catalog and prints pass or fail for each query. It's used to tune the ranking constant and the fallback threshold, and re-run after each import.
+
+## 10. Proposed defaults to confirm
+
+| # | Decision | Proposed default |
+|---|---|---|
+| 1 | Typo fallback (§4.2) | Include it |
+| 2 | Genre list (§6.1) | The 20 genres above, adjusted after checking against real subjects |
+| 3 | Books without a year under a year filter (§6.2) | Exclude them, with a note in the results |
+| 4 | Move the Render service to Virginia (§8) | Yes. Recreate it from the blueprint, then update `SITE_URL` |
+
+## 11. Requirements traceability
+
+| Requirement | Where |
+|---|---|
+| FR-1 | §3 `search`, §4.1 |
+| FR-2 | §6 |
+| FR-3 | §7 |
+| FR-4 | Not search; the detail page in system-design.md §3 |
+| FR-5 | §4.3 |
+| FR-6 | §5 |
+| NFR-1 | §8 |
+| NFR-5 | §5 word extraction, §6.2 validated integers, §7 clamped `page` |
+| NFR-7 | §7 cover alt text, plain GET form |

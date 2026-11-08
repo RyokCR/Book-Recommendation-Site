@@ -2,7 +2,7 @@
 
 Status: Draft v0.1 · Last updated: 2026-10-11
 
-Implements [requirements.md](requirements.md). The ranking method has its own doc, [recommendation-ranking.md](recommendation-ranking.md).
+Implements [requirements.md](requirements.md). The ranking method has its own doc, [recommendation-ranking.md](recommendation-ranking.md). Search has its own doc, [search-design.md](search-design.md).
 
 ## 1. Overview
 
@@ -148,6 +148,8 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 ## 4. Request flows
 
 ### 4.1 Search and autocomplete
+
+> Superseded in detail by [search-design.md](search-design.md): accent folding, popularity-weighted ranking, typo fallback, a stored `genres` column and browse mode.
 
 ```mermaid
 sequenceDiagram
