@@ -1,0 +1,23 @@
+{% extends "books/base.html" %}
+{% block title %}{{ book.title }} · Book Recommendations{% endblock %}
+{% block content %}
+<article class="book-detail">
+  {% if book.cover_id %}
+    <img class="cover-large" src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-L.jpg" alt="Cover of {{ book.title }}" width="180" height="270">
+  {% endif %}
+  <div>
+    <h1>{{ book.title }}</h1>
+    <p class="meta">by {{ book.author_names|join:", " }}{% if book.first_publish_year %} · first published {{ book.first_publish_year }}{% endif %}</p>
+    {% if genres %}<p class="genres">{% for g in genres %}<span class="tag">{{ g }}</span>{% endfor %}</p>{% endif %}
+  </div>
+</article>
+<section>
+  <h2>Description</h2>
+  <div class="description">{{ book.description|linebreaks }}</div>
+</section>
+<section>
+  <h2>Subjects</h2>
+  <ul class="subjects">{% for s in book.subjects|slice:":30" %}<li>{{ s }}</li>{% endfor %}</ul>
+</section>
+<p><a href="https://openlibrary.org/works/{{ book.id }}" rel="noopener">View on Open Library</a></p>
+{% endblock %}

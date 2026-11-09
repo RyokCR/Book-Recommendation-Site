@@ -1,2 +1,31 @@
-body { font-family: system-ui, sans-serif; margin: 0; color: #1a1a1a; background: #fff; }
+:root { --text: #1a1a1a; --muted: #555; --line: #ddd; --accent: #1d4ed8; --bg-soft: #f5f5f4; }
+body { font-family: system-ui, sans-serif; margin: 0; color: var(--text); background: #fff; line-height: 1.5; }
 main { max-width: 48rem; margin: 0 auto; padding: 1rem; }
+a { color: var(--accent); }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.site-header { padding: 0.75rem 1rem; border-bottom: 1px solid var(--line); font-weight: 600; }
+.site-header a { color: var(--text); text-decoration: none; }
+
+.search-form { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin: 1rem 0; }
+.field { display: flex; flex-direction: column; gap: 0.25rem; }
+.field-q { flex: 1 1 100%; }
+.field-year input { width: 6rem; }
+input, select, button { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #888; border-radius: 4px; }
+button { background: var(--accent); color: #fff; border-color: var(--accent); cursor: pointer; }
+.error { color: #b91c1c; flex-basis: 100%; margin: 0; }
+
+.notice { background: var(--bg-soft); padding: 0.5rem 0.75rem; border-radius: 4px; }
+.count { color: var(--muted); }
+.book-list { list-style: none; padding: 0; margin: 0; }
+.book-list li { border-bottom: 1px solid var(--line); }
+.book-card { display: flex; gap: 0.75rem; padding: 0.75rem 0; }
+.book-card h3 { font-size: 1rem; margin: 0; }
+.meta { color: var(--muted); margin: 0.25rem 0 0; }
+.cover { width: 60px; height: 90px; object-fit: cover; flex: none; background: var(--bg-soft); }
+.cover-missing { border: 1px dashed var(--line); }
+.pager { display: flex; gap: 1rem; justify-content: center; padding: 1rem 0; }
+
+.book-detail { display: flex; gap: 1rem; flex-wrap: wrap; }
+.cover-large { width: 180px; height: auto; background: var(--bg-soft); }
+.tag { display: inline-block; background: var(--bg-soft); padding: 0.1rem 0.5rem; margin: 0 0.25rem 0.25rem 0; border-radius: 999px; font-size: 0.875rem; }
+.subjects { columns: 2 14rem; padding-left: 1.25rem; }

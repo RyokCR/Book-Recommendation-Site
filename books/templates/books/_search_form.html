@@ -1,0 +1,20 @@
+<form class="search-form" action="{% url 'search' %}" method="get" role="search">
+  <div class="field field-q">
+    <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>
+    <input type="search" name="q" id="{{ form.q.id_for_label }}" value="{{ form.q.value|default_if_none:'' }}" maxlength="200" autocomplete="off">
+  </div>
+  <div class="field">
+    <label for="{{ form.genre.id_for_label }}">Genre</label>
+    {{ form.genre }}
+  </div>
+  <div class="field field-year">
+    <label for="{{ form.year_from.id_for_label }}">{{ form.year_from.label }}</label>
+    {{ form.year_from }}
+  </div>
+  <div class="field field-year">
+    <label for="{{ form.year_to.id_for_label }}">{{ form.year_to.label }}</label>
+    {{ form.year_to }}
+  </div>
+  <button type="submit">Search</button>
+  {% for field in form %}{% for error in field.errors %}<p class="error" role="alert">{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
+</form>

@@ -166,3 +166,76 @@ class SearchColumnTests(TestCase):
 
     def test_search_text_for_typo_fallback(self):
         self.assertEqual(Book.objects.get(id="OL1W").search_text, "cien anos de soledad gabriel garcia marquez")
+
+
+def load_catalog(*specs):
+    """Load test books: (number, title, author, popularity, year, subjects)."""
+    books = []
+    for n, title, author, popularity, year, subjects in specs:
+        book = catalog.parse_work(work(n, subjects=subjects, first_publish_date=str(year or "")))
+        book.update(title=title, author_names=[author], popularity=popularity)
+        books.append(book)
+    catalog.load_books(books, [[1.0] + [0.0] * 383 for _ in books])
+
+
+class SearchTests(TestCase):
+    """docs/search-design.md §4–§7."""
+
+    def setUp(self):
+        load_catalog(
+            (1, "The Hobbit", "J.R.R. Tolkien", 5302, 1937, ["fantasy"]),
+            (2, "The Silmarillion", "J.R.R. Tolkien", 1214, None, ["fantasy", "mythology"]),
+            (3, "Tolkien and the Great War", "John Garth", 19, 2003, ["biography"]),
+            (4, "Dune", "Frank Herbert", 4506, 1965, ["science fiction"]),
+            (5, "Dune, Dune Messiah, Children of Dune", "Frank Herbert", 70, None, ["science fiction"]),
+            (6, "Relato de un náufrago", "Gabriel García Márquez", 138, 1970, ["shipwrecks"]),
+        )
+
+    def ids(self, **kwargs):
+        from books import search
+
+        result = search.search(**kwargs)
+        return [b.id for b in result.books], result
+
+    def test_popularity_outweighs_small_relevance_gaps(self):
+        self.assertEqual(self.ids(q="dune")[0][:2], ["OL4W", "OL5W"])  # Dune before the box set
+        self.assertEqual(self.ids(q="tolkien")[0][0], "OL1W")  # his most popular book, not a book about him
+
+    def test_accents_are_ignored(self):
+        self.assertEqual(self.ids(q="garcia marquez")[0], ["OL6W"])
+
+    def test_typo_fallback(self):
+        ids, result = self.ids(q="hobit")
+        self.assertEqual(ids[0], "OL1W")
+        self.assertTrue(result.fuzzy)
+        self.assertTrue(self.ids(q="the")[1].fuzzy)  # stopword-only query goes to the fallback
+        self.assertEqual(self.ids(q="zzqqxx")[0], [])
+
+    def test_filters_and_browse_mode(self):
+        self.assertEqual(self.ids(q="dune", genre="fantasy")[0], [])
+        self.assertEqual(self.ids(genre="fantasy")[0], ["OL1W", "OL2W"])  # browse: most popular first
+        self.assertEqual(self.ids(q="tolkien", year_from=1900, year_to=1950)[0], ["OL1W"])  # no-year books hidden
+        self.assertEqual(self.ids()[1].books, [])  # no query, no filters: nothing
+
+    def test_search_page(self):
+        response = self.client.get("/search", {"q": "hobit"})
+        self.assertContains(response, "Showing close matches for")
+        self.assertContains(response, 'href="/books/OL1W"')
+        response = self.client.get("/search", {"q": "zzqqxx", "genre": "fantasy"})
+        self.assertContains(response, "No books found")
+        self.assertContains(response, "remove some filters")
+
+    def test_search_page_validates_input(self):
+        response = self.client.get("/search", {"q": "dune", "year_from": 2000, "year_to": 1900})
+        self.assertContains(response, "Must be the same as or later than the start year.")
+        self.assertNotContains(response, "About ")
+        self.assertEqual(self.client.get("/search", {"q": "dune", "page": 999}).status_code, 200)  # clamped
+        self.assertEqual(self.client.get("/search", {"genre": "not-a-genre"}).status_code, 200)
+
+    def test_book_detail(self):
+        response = self.client.get("/books/OL1W")
+        self.assertContains(response, "The Hobbit")
+        self.assertContains(response, "https://openlibrary.org/works/OL1W")
+        self.assertContains(response, "Fantasy")
+        self.assertEqual(self.client.get("/books/OL999W").status_code, 404)
+        self.assertEqual(self.client.get("/books/not-an-id").status_code, 404)

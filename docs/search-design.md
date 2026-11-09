@@ -75,18 +75,22 @@ LIMIT 20 OFFSET %(offset)s;
 Used when the query has no searchable words left after stopwords are removed (`numnode(ts) = 0`, e.g. `the`), or when §4.1 returns no rows on page 1.
 
 ```sql
+-- in one transaction, so SET LOCAL works through the transaction pooler
+SET LOCAL pg_trgm.strict_word_similarity_threshold = 0.3;
 SELECT id, title, author_names, first_publish_year, cover_id
 FROM book
-WHERE lower(unaccent(%(q)s)) <% search_text      -- word_similarity above pg_trgm.word_similarity_threshold
+WHERE lower(unaccent(%(q)s)) <<% search_text   -- strict_word_similarity >= threshold, uses the trigram index
   AND <same filters as §4.1>
-ORDER BY word_similarity(lower(unaccent(%(q)s)), search_text) DESC, popularity DESC, id
+ORDER BY strict_word_similarity(lower(unaccent(%(q)s)), search_text) * ln(2 + popularity) DESC, id
 LIMIT 20;
 ```
 
-- `word_similarity` compares the query with the best-matching run of words in `search_text`, so `hobit` matches "the hobbit j r r tolkien" and `tolkein` matches the author.
+- **`strict_word_similarity`, not `word_similarity`.** The non-strict version matches trigrams across word boundaries. On the real catalog, `hobit` scored 0.67 against "rabbit howls" but only 0.625 against "the hobbit", so the fallback returned rabbit books. The strict version compares whole words only (0.27 vs 0.63).
+- **Threshold 0.3**, lower than the 0.5 default, because transposed letters score low: `tolkein` vs "tolkien" is 0.33.
+- **Ordered by similarity × popularity**, the same blend as §4.1. Ordering by similarity alone put *Pride/Prejudice* (0.71) above Austen's *Pride and Prejudice* (0.57) for `pride predjudice`.
+- Checked on the 50k catalog (2026-11-08): `hobit` → *The Hobbit*, `tolkein` → Tolkien's books, `harry poter` → Harry Potter, `orwel` → *Nineteen Eighty-Four* and *Animal Farm*, `atomic habbits` → *Atomic Habits*, `sapienss` → *Sapiens*, `the` → popular books with "the" in the title.
 - The page says **"No exact matches. Showing close matches for '…'"** above these results.
 - Only the first page of 20 is shown. A fuzzy result list longer than that isn't useful.
-- The threshold starts at the `pg_trgm` default (0.6) and is tuned with the test set.
 
 ### 4.3 Nothing found (FR-5)
 
@@ -161,7 +165,8 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 - 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
 - Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
-- With an `HX-Request` header, `/search` returns only the results block. The search form also works without JavaScript as a normal GET form, and its URL can be bookmarked and shared.
+- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. A partial response for htmx (`HX-Request`) isn't built yet, because the search page doesn't need it. It comes with the "books I like" autocomplete (§5).
+- Genre counts in the filter list are cached for an hour (Django's local-memory cache), since the catalog only changes on import.
 
 ## 8. Performance (NFR-1)
 
@@ -179,7 +184,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 | `harry potter` | *Harry Potter and the Philosopher's Stone* |
 | `tolkien` | *The Hobbit* |
 | `dune` | *Dune* (not the box set) |
-| `garcia marquez` | *One Hundred Years of Solitude* (if in the catalog) |
+| `garcia marquez` | A García Márquez book (*One Hundred Years of Solitude* isn't in the 50k catalog) |
 | `hobit` | *The Hobbit* (fallback) |
 | `pride prejudice` | *Pride and Prejudice* |
 | `sapiens` | *Sapiens* |
