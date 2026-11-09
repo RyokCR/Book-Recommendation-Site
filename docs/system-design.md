@@ -169,7 +169,7 @@ sequenceDiagram
 sequenceDiagram
   Browser->>Django: POST /recommendations (seed×n, exclude×m)
   Django->>Postgres: usage_counter (per IP)
-  Django->>Postgres: candidate pool + (candidate, seed) similarities<br/>(one query, recommendation-ranking.md §9)
+  Django->>Postgres: candidate pool + (candidate, seed) similarities<br/>(one query, recommendation-ranking.md §10)
   Django->>Django: score, diversity filter, top 5, attribution
   Django-->>Browser: 5 cards + placeholders (hx-trigger="load")
   Browser->>Django: POST /explanations (seed×n, rec×5)
@@ -185,7 +185,7 @@ sequenceDiagram
 
 ### 4.3 Show more (FR-19)
 
-- The browser collects the IDs of every card shown so far and sends them as `exclude` with the same `seed` list. The server reruns the full ranking, as described in [recommendation-ranking.md](recommendation-ranking.md) §7.
+- The browser collects the IDs of every card shown so far and sends them as `exclude` with the same `seed` list. The server reruns the full ranking, as described in [recommendation-ranking.md](recommendation-ranking.md) §8.
 - After `MAX_PAGES`, or when fewer than 5 candidates are left, the response shows "No more recommendations" in place of the button.
 
 ### 4.4 Client-side state (FR-6–FR-9)
@@ -297,7 +297,7 @@ All values live in Django settings and are read from environment variables where
 | `CATALOG_SIZE` | 50,000 (§7) | Import only; the `catalog_size` input of the import workflow |
 | `RATE_LIMIT_PER_MIN` | 10 | Per IP, recommendation and explanation requests combined |
 | `LLM_DAILY_TOKEN_QUOTA` | 180,000 | About 90% of the 200K tokens/day limit for `gpt-oss-120b` (§5.1) |
-| `K`, `W`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `DUP_SIM`, `ATTRIBUTION_MIN_SIM` | see ranking doc | Ranking parameters |
+| `K`, `W`, `BETA`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `ATTRIBUTION_MIN_SIM` | see ranking doc §9 | Ranking parameters |
 | `GENRES` | §2.4 | Genre filter |
 
 Django database settings for the pooler:
@@ -335,6 +335,7 @@ Django database settings for the pooler:
   - Prints the recommendations, attributions and explanations.
   - Writes the results, with `EMBED_MODEL`, `LLM_MODEL`, `PROMPT_VERSION` and the ranking parameters, to `docs/eval-results.md` for manual review.
 - **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 15 search and book-page URLs several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there. Add `/recommendations` to it when that exists, and record the results here.
+  - **2026-11-09, Render Virginia, 50k catalog, 3 rounds:** search median **87 ms**, p95 **458 ms** (39 requests), so NFR-1 passes. Book pages: median 80 ms, p95 101 ms. Full-text queries take 75–90 ms, typo-fallback queries ~150 ms, and the stopword-only query `the` ~480 ms. That last one is the slowest path, because nearly every title matches the trigram fallback and all of them get sorted.
 
 ## 11. Repository layout
 
@@ -379,8 +380,8 @@ docs/
 | FR-6, FR-7, FR-8, FR-9 | `GET /suggest`, §4.4 |
 | FR-10, FR-11, FR-12, FR-13 | `POST /recommendations`, `recommend.py`, ranking doc |
 | FR-14, FR-15, FR-16, FR-17 | `POST /explanations`, §5, §4.2 |
-| FR-18 | `recommend.py` attribution, ranking doc §6 |
-| FR-19 | §4.3, ranking doc §7 |
+| FR-18 | `recommend.py` attribution, ranking doc §7 |
+| FR-19 | §4.3, ranking doc §8 |
 | DR-1 to DR-8 | §6 |
 | NFR-1, NFR-2 | §2.1 indexes, §10 performance check |
 | NFR-3 | §1 stack, §8 `LLM_DAILY_TOKEN_QUOTA` |

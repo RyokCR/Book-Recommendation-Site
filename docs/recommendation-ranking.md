@@ -1,8 +1,16 @@
 # Recommendation Ranking — Candidate Selection & Scoring
 
-Status: Draft v0.1 · Last updated: 2026-10-11
+Status: Approved v0.2 · Last updated: 2026-11-09
 
-Covers FR-10, FR-11, FR-12, FR-18 and FR-19 in [requirements.md](requirements.md). The parameter values below are starting points to tune with the AI-1 test set.
+Covers FR-10, FR-11, FR-12, FR-18 and FR-19 in [requirements.md](requirements.md). The parameter values below were checked against the 50k catalog (§11) and get tuned further with the AI-1 test set.
+
+**Changes from v0.1** (decided 2026-11-09 after probing the real catalog, §11):
+- bigger candidate pool (`K` = 100);
+- a popularity term in the score;
+- editions, adaptations and box sets of the seed books are excluded;
+- seeds take turns filling the result slots;
+- the `DUP_SIM` cutoff is dropped;
+- the attribution cutoff is set to 0.5.
 
 ## 1. Idea
 
@@ -11,7 +19,7 @@ The ranking combines two ways of comparing books:
 - **Average:** compare a candidate with the average of the selected books' vectors. This finds books that suit the whole selection.
 - **Per book:** compare a candidate with each selected book on its own. This finds books that strongly match at least one selected book.
 
-The per-book comparisons gather the candidates. Every candidate is then scored both ways and ranked by a blend of the two scores. The per-book comparison also tells us which selected book a recommendation is closest to (FR-18).
+The per-book comparisons gather the candidates. Every candidate is then scored both ways, plus a small popularity term, and ranked. The per-book comparison also tells us which selected book a recommendation is closest to. That's used for the attribution label (FR-18), and so that each selected book gets its share of the results (§6).
 
 ## 2. Inputs
 
@@ -24,13 +32,11 @@ The per-book comparisons gather the candidates. Every candidate is then scored b
 Run one nearest-neighbour query (pgvector, HNSW index) for each **probe**:
 
 - one probe per seed: `e(s)` for each `s ∈ S`
-- one probe for the average vector `c`
+- one probe for the average vector `c` (only when |S| ≥ 2)
 
-Each probe returns the top `K + |S|` nearest books. The extra `|S|` makes up for the seeds themselves, which come back near the top and are removed afterwards. Merge the results and remove duplicates and seeds (FR-11).
+Each probe returns the top `K + |S| + |exclude|` nearest books, with `K` = 100. The extras make up for the seeds and already-shown books (§8), which are removed afterwards (FR-11). Results are merged and duplicates removed.
 
-Pool size is at most `(|S| + 1) · (K + |S|)`, which is 150 books for 5 seeds with K = 20.
-
-With one seed, the seed and the average vector are the same, so run only one probe.
+`K` was 20 in v0.1. On the real catalog, the exclusions (§5) and the popularity term (§4) often removed or reordered most of a 20-book pool. At 100 the query still takes 2–10 ms on the server (§11).
 
 ## 4. Step 2: Scoring
 
@@ -40,36 +46,45 @@ For each candidate `b` and each seed `s`, compute `sim(b, s) = e(b) · e(s)`. Th
 |---|---|---|
 | `mean(b)` | average over `s` of `sim(b, s)` | Overall fit to the selection. For normalised vectors, `e(b) · c = mean(b)`, so ranking by `mean` gives the same order as ranking by similarity to the average vector. |
 | `max(b)` | maximum over `s` of `sim(b, s)` | Strength of the best single match. |
-| `best_seed(b)` | the `s` that gives `max(b)` | The attribution shown to the user (FR-18). |
+| `best_seed(b)` | the `s` that gives `max(b)` | The closest seed: used for attribution (FR-18) and for seeds taking turns (§6). |
 
 **Final score:**
 
 ```
-score(b) = w · mean(b) + (1 − w) · max(b)
+score(b) = w · mean(b) + (1 − w) · max(b) + β · ln(2 + popularity(b))
 ```
 
-- `w = 1` gives pure average behaviour, which favours books that blend all seeds.
-- `w = 0` gives pure per-book behaviour, where each result is a strong match for at least one seed.
-- The default `w = 0.5` rewards books that fit the whole set without hiding strong single matches when the seeds are very different from each other.
+- `w = 0.5` (unchanged): `w = 1` is pure average behaviour and `w = 0` is pure per-book behaviour. With one seed, `mean = max`, so `w` has no effect.
+- **`β = 0.03`, the popularity term (new in v0.2).** Without it, the closest vectors were mostly obscure books with 15–30 readers: fan sequels for *Pride and Prejudice*, little-known habit books for *Atomic Habits*. Well-known matches (*Emma*, *The 7 Habits of Highly Effective People*, *Dune Messiah*) ranked below them. `ln(2 + popularity)` ranges from about 2.8 (15 readers) to 11 (65k readers), so β = 0.03 adds 0.08–0.33. That's enough to lift well-known books, but not enough to beat a clearly better match. It's the same idea as the search ranking (search-design.md §4.1).
 
-With one seed, `mean = max`, so `w` has no effect.
+## 5. Exclusions (new in v0.2)
 
-## 5. Step 3: Diversity filter and top N
+Before scoring, drop a candidate when:
 
-Go down the pool in descending `score` order and keep each candidate unless:
+- **Its normalised title equals a seed's normalised title.** These are other editions, adaptations and guides of the same book. Normalisation is the same as the import's duplicate check: lowercase, bracketed suffixes removed, punctuation ignored. Example: for *The Hobbit*, Charles Dixon's graphic novel and Jude Fisher's film guide, both titled "The Hobbit", came first in v0.1.
+- **It's an omnibus or box set.** Titles containing `/`, "trilogy", "box set" / "boxed set", "omnibus", "collection" or "books N–M". Also a comma list starting with a seed's title, such as *Dune, Dune Messiah, Children of Dune*. They repeat books the visitor knows and rarely make good recommendations.
 
-- it is a near-duplicate of a book already kept (FR-12), for example the same normalised title and author, or `sim > DUP_SIM` to a kept book; or
-- `MAX_PER_AUTHOR` books by its author are already kept (FR-12).
+## 6. Step 3: Diversity and top N
 
-Stop at `TOP_N` books. If the filter leaves fewer than `TOP_N`, return what's left. A pool of about 150 books makes that unlikely.
+1. Group the scored candidates by `best_seed`, each group sorted by `score` (ties by work ID).
+2. Fill the `TOP_N` slots **round-robin across the groups**, starting with the group whose best candidate scores highest. Within a group, skip a candidate when `MAX_PER_AUTHOR` books by its first author are already kept (FR-12).
+3. Show the kept books sorted by `score`.
 
-## 6. Step 4: Attribution
+**Why seeds take turns (new in v0.2):** in v0.1, the seed with the tighter cluster took every slot. *Hobbit + Hunger Games + Harry Potter* returned nothing for Harry Potter, and *Dune + Pride and Prejudice* returned 4 Dune books and 1 for Austen. With turns, every seed gets results: *Mockingjay*, *The Two Towers*, *Chamber of Secrets*, *The Lord of the Rings*, *Catching Fire*.
 
-- Show "Most similar to: *{best_seed}*" only when |S| ≥ 2 and `max(b) ≥ ATTRIBUTION_MIN_SIM`.
-- Pass only `best_seed` and the recommended book's metadata to the LLM prompt. This keeps the explanation focused and grounded (FR-14, FR-15) and cuts prompt tokens.
+With one seed there's one group, so step 2 is just the author cap.
+
+If fewer than `TOP_N` candidates survive, return what's left. With `K` = 100 this didn't happen in the probe.
+
+`DUP_SIM` (v0.1) is dropped. The duplicate removal at import (system-design.md §6) plus the exclusions in §5 cover the duplicates it was meant for.
+
+## 7. Step 4: Attribution
+
+- Show "Most similar to: *{best_seed}*" only when |S| ≥ 2 and `max(b) ≥ ATTRIBUTION_MIN_SIM` = **0.5**. In the probe, real links scored 0.55–0.74. The weakest attribution was *Brave New World* ← *Sapiens* at 0.45, which is too loose to claim.
+- Pass only `best_seed` and the recommended book's metadata to the LLM prompt (explanations milestone). This keeps the explanation focused and grounded (FR-14, FR-15) and cuts prompt tokens.
 - The attribution is computed in code, so it still shows when the LLM is unavailable (FR-17).
 
-## 7. "Show more" (FR-19)
+## 8. "Show more" (FR-19)
 
 The server keeps no state (FR-9). Each "show more" request re-runs the whole ranking with one extra input:
 
@@ -77,30 +92,30 @@ The server keeps no state (FR-9). Each "show more" request re-runs the whole ran
 
 Changes to the steps above:
 
-- **Step 1:** while `exclude` is not empty, each probe fetches `K + |S| + |exclude|` neighbours so the pool doesn't run dry. `exclude` IDs are removed from the pool along with the seeds.
-- **Step 3:** the diversity filter starts with the `exclude` books already counted as kept, so the author cap and near-duplicate check apply across pages (FR-12).
+- **Step 1:** each probe fetches `K + |S| + |exclude|` neighbours, so the pool doesn't run dry. `exclude` IDs are removed from the pool along with the seeds.
+- **Step 3:** the author cap counts the `exclude` books as already kept, so it applies across pages (FR-12). Seeds keep taking turns on each page.
 - **End of results:** if fewer than `TOP_N` candidates survive, return what's left and tell the UI there are no more. After `MAX_PAGES` pages, stop offering "show more".
 - **Explanations:** each page is a new LLM call, counted toward the rate limit and daily quota (NFR-4).
 
 The ranking is deterministic, so re-running it gives the same order and "next 5" is well-defined. Ties are broken by work ID.
 
-## 8. Parameters
+## 9. Parameters
 
 All parameters live in configuration and are recorded with results (AI-4).
 
-| Name | Default | Notes |
+| Name | Value | Notes |
 |---|---|---|
-| `K` | 20 | Neighbours per probe, before the extra `|S|`. |
+| `K` | 100 | Neighbours per probe, before the extras. Was 20 in v0.1. |
 | `w` | 0.5 | Weight of the mean score versus the max score. |
+| `β` | 0.03 | Popularity weight (§4). |
 | `TOP_N` | 5 | FR-10. |
-| `MAX_PER_AUTHOR` | 2 | FR-12. |
-| `DUP_SIM` | TBD | Near-duplicate similarity cutoff. Set from test data. |
+| `MAX_PER_AUTHOR` | 2 | FR-12. Counts the first author only. |
 | `MAX_PAGES` | 3 | FR-19. Caps "show more" pages and the size of `exclude`. |
-| `ATTRIBUTION_MIN_SIM` | TBD | Below this score the attribution is hidden. Depends on the embedding model (Q3). |
+| `ATTRIBUTION_MIN_SIM` | 0.5 | Below this, the attribution is hidden (§7). |
 
-## 9. Query sketch
+## 10. Query sketch
 
-One round trip. `<#>` is pgvector's negative inner product, which ranks the same as cosine on normalised vectors. The average vector does not need re-normalising because scaling doesn't change the order of nearest-neighbour results.
+One round trip. `<#>` is pgvector's negative inner product, which ranks the same as cosine on normalised vectors. The average vector doesn't need re-normalising, because scaling doesn't change the order of nearest-neighbour results.
 
 ```sql
 WITH seeds AS (
@@ -119,16 +134,38 @@ pool AS (
   ) n
   WHERE n.id <> ALL(%(seed_ids)s) AND n.id <> ALL(%(exclude_ids)s)
 )
-SELECT b.id, s.id AS seed_id, -(b.embedding <#> s.embedding) AS sim
+SELECT b.id, b.title, b.author_names, b.popularity, s.id AS seed_id, -(b.embedding <#> s.embedding) AS sim
 FROM pool JOIN book b USING (id)
 CROSS JOIN seeds s;
 ```
 
-This returns one row per (candidate, seed) pair. Scoring (Step 2), the diversity filter (Step 3) and attribution (Step 4) then run in Python, which is a few dozen lines.
+This returns one row per (candidate, seed) pair. The exclusions (§5), scoring (§4), diversity (§6) and attribution (§7) then run in Python as a pure function, which is unit-testable without a database.
 
-## 10. Evaluation
+## 11. Probe on the 50k catalog (2026-11-09)
 
-- Run the AI-1 test set with `w ∈ {0, 0.25, 0.5, 0.75, 1}` and keep the value that produces the most "reasonable" lists.
-- Include mixed-genre seed sets, where the two methods differ most.
-- If the average-vector probe rarely changes the top `TOP_N`, drop it. Scoring by `mean` still keeps the averaging behaviour.
-- Check that "show more" pages contain no repeats and still respect the author cap across pages.
+Same seed sets, ranked with v0.1 and with v0.2:
+
+| Seeds | v0.1 top 5 | v0.2 top 5 |
+|---|---|---|
+| *The Hobbit* | Dixon's *Hobbit*, Fisher's *Hobbit* (guide), *The Two Towers*, *The Return of the King*, *City of Dragons* | *The Two Towers*, *The Lord of the Rings*, *City of Dragons*, *The Ruins of Gorlan*, *Rise of the King* |
+| *Dune* | Box set, *Paul of Dune*, *Dune Messiah*, *The Winds of Dune*, *Sandworms of Dune* | *Dune Messiah*, *Children of Dune*, *Paul of Dune*, *The Winds of Dune*, *Sandworms of Dune* |
+| *Harry Potter 1* | *The Sorcerer's Companion*, *Hogwarts Journal*, *The End of Harry Potter?*, a Harry Potter film book, *Half-Blood Prince* | *Chamber of Secrets*, *Prisoner of Azkaban*, a poster book, *The Cursed Child*, *The Sorcerer's Companion* |
+| *Pride and Prejudice* | 5 fan sequels and spin-offs (18–23 readers) | *An Assembly Such as This*, *Emma*, *Darcy & Elizabeth*, *Sense and Sensibility*, *P&P and Zombies* |
+| *Atomic Habits* | 5 little-known habit books | Adds *The 7 Habits of Highly Effective People* and *The Power of Habit* |
+| *Hobbit + Hunger Games + HP* | 2 Hobbit editions, 3 Hunger Games spin-offs, nothing for HP | *Mockingjay*, *The Two Towers*, *Chamber of Secrets*, *The Lord of the Rings*, *Catching Fire* |
+| *Dune + Pride and Prejudice* | 4 Dune, 1 Austen-related | *Dune Messiah*, *Children of Dune*, *Sense and Sensibility*, *Paul of Dune*, *Emma* |
+| *It + Sapiens* | 5 Sapiens-like | *Nexus*, *Man after Man*, *Brave New World*, *Skeleton Crew*, *Pet Sematary* |
+
+Server time: 2–10 ms per query once the vector index is in memory. One cold query took 2 s.
+
+## 12. Known limits (accepted 2026-11-09)
+
+- **Series saturation:** *Dune* fills all 5 slots with Dune books, because Brian Herbert and Kevin J. Anderson count as different authors from Frank Herbert. A "same series" cap was considered and rejected. There's no series data in the works dump, and guessing from title words catches Dune but misses most series (*Catching Fire*, *The Two Towers*), while capping unrelated books that share common words. A possible later tweak: count every author on a book toward `MAX_PER_AUTHOR`, not just the first.
+- **Companion books** still appear sometimes (*The Sorcerer's Companion*, a Harry Potter poster book). Detecting "books about a book" reliably needs data the catalog doesn't have.
+
+## 13. Evaluation
+
+- `eval/rec_cases.json` (AI-1): about 15 seed sets with books that should, or shouldn't, appear in the top 5. It includes single seeds, related seeds, mixed-genre seeds (where turns matter most), and the *Dune* case to track series saturation.
+- `manage.py eval_recs` runs them and prints each top 5 with scores and attributions, so parameter changes (`w`, `β`, `K`) can be compared.
+- Check that "show more" pages contain no repeats and respect the author cap across pages.
+- If the average-vector probe rarely changes the top `TOP_N`, drop it. Scoring by `mean` keeps the averaging behaviour.
