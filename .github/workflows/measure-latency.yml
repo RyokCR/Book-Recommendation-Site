@@ -1,0 +1,62 @@
+# Measures search latency on the live site (NFR-1: search p95 < 1 s) from GitHub's servers,
+# because timing from the developer's network is dominated by slow connection setup.
+name: measure-latency
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Times each URL is requested
+        required: true
+        default: "3"
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SITE_URL: ${{ vars.SITE_URL }}
+      ROUNDS: ${{ inputs.rounds }}
+    steps:
+      - name: Wake the Render service (sleeps after 15 min idle)
+        run: curl -fsS --max-time 180 --retry 2 -o /dev/null "$SITE_URL/healthz"
+      - name: Measure
+        run: |
+          paths=(
+            "/search?q=harry+potter" "/search?q=tolkien" "/search?q=dune" "/search?q=pride+prejudice"
+            "/search?q=garcia+marquez" "/search?q=stephen+king" "/search?q=to+kill+a+mockingbird"
+            "/search?q=hobit" "/search?q=harry+poter" "/search?q=the"
+            "/search?genre=fantasy" "/search?q=love&genre=romance&year_from=1990&year_to=2010"
+            "/search?q=history&page=3" "/books/OL27482W" "/books/OL82563W"
+          )
+          for path in "${paths[@]}"; do curl -fsS -o /dev/null "$SITE_URL$path"; done  # warm-up
+          for round in $(seq "$ROUNDS"); do
+            for path in "${paths[@]}"; do
+              # server time = first byte minus connection setup (includes one runner-to-Render round trip)
+              curl -fsS -o /dev/null -w "%{time_appconnect} %{time_starttransfer} $path\n" "$SITE_URL$path"
+            done
+          done > times.txt
+          python3 - <<'EOF'
+          import statistics
+          rows = [line.split(" ", 2) for line in open("times.txt")]
+          by_path = {}
+          for tls, first_byte, path in rows:
+              by_path.setdefault(path.strip(), []).append((float(first_byte) - float(tls)) * 1000)
+
+          def p95(values):
+              values = sorted(values)
+              return values[min(len(values) - 1, round(0.95 * (len(values) - 1)))]
+
+          lines = ["| Path | Median ms | Max ms |", "|---|---|---|"]
+          lines += [f"| `{p}` | {statistics.median(v):.0f} | {max(v):.0f} |" for p, v in by_path.items()]
+          search = [t for p, v in by_path.items() if p.startswith("/search") for t in v]
+          books = [t for p, v in by_path.items() if p.startswith("/books") for t in v]
+          summary = (
+              f"**Search:** {len(search)} requests, median {statistics.median(search):.0f} ms, "
+              f"p95 {p95(search):.0f} ms (NFR-1 target < 1000 ms: {'PASS' if p95(search) < 1000 else 'FAIL'})  \n"
+              f"**Book pages:** {len(books)} requests, median {statistics.median(books):.0f} ms, p95 {p95(books):.0f} ms"
+          )
+          report = summary + "\n\n" + "\n".join(lines)
+          print(report)
+          import os
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(report + "\n")
+          EOF
