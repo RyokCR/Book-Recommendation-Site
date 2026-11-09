@@ -334,7 +334,7 @@ Django database settings for the pooler:
   - Runs the hand-curated cases in `eval/cases.json` (10–20 seed sets, including mixed-genre sets and "show more" pages).
   - Prints the recommendations, attributions and explanations.
   - Writes the results, with `EMBED_MODEL`, `LLM_MODEL`, `PROMPT_VERSION` and the ranking parameters, to `docs/eval-results.md` for manual review.
-- **Performance check (NFR-1, NFR-2):** time `/search` and `/recommendations` against the deployed site and record p95 here.
+- **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 15 search and book-page URLs several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there. Add `/recommendations` to it when that exists, and record the results here.
 
 ## 11. Repository layout
 

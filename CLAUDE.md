@@ -33,6 +33,7 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - `books/tests.py`: all tests.
 - `.github/workflows/import-catalog.yml`: runs the import on GitHub Actions (manual **Run workflow**).
 - `.github/workflows/supabase-keep-alive.yml`: pings `/healthz` twice a week so Supabase doesn't pause.
+- `.github/workflows/measure-latency.yml`: times the live site from GitHub's servers (NFR-1/NFR-2), manual **Run workflow**.
 
 ## Commands
 
