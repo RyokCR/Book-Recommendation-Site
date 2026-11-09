@@ -1,0 +1,25 @@
+{
+  "_about": "Search test set (docs/search-design.md §9). Each case passes when its expectation is met in the top 3 results. expect: work ID; author: substring of a top-3 book's authors; any: at least one result. fuzzy: whether the typo fallback (§4.2) should answer.",
+  "cases": [
+    {"q": "harry potter", "expect": "OL82563W", "fuzzy": false},
+    {"q": "tolkien", "expect": "OL27482W", "fuzzy": false, "note": "author query: his books, not books about him"},
+    {"q": "dune", "expect": "OL893414W", "fuzzy": false, "note": "Dune, not the box set"},
+    {"q": "pride prejudice", "expect": "OL66554W", "fuzzy": false},
+    {"q": "sapiens", "expect": "OL17075811W", "fuzzy": false},
+    {"q": "atomic habits", "expect": "OL17930368W", "fuzzy": false},
+    {"q": "orwell", "expect": "OL1168083W", "fuzzy": false},
+    {"q": "nineteen eighty-four", "expect": "OL1168083W", "fuzzy": false},
+    {"q": "great gatsby", "expect": "OL468431W", "fuzzy": false},
+    {"q": "to kill a mockingbird", "expect": "OL3140822W", "fuzzy": false, "note": "stopwords inside a title"},
+    {"q": "hunger games", "expect": "OL5735363W", "fuzzy": false},
+    {"q": "stephen king", "author": "Stephen King", "fuzzy": false},
+    {"q": "garcia marquez", "author": "García Márquez", "fuzzy": false, "note": "accent folding"},
+    {"q": "hobit", "expect": "OL27482W", "fuzzy": true},
+    {"q": "harry poter", "expect": "OL82563W", "fuzzy": true},
+    {"q": "tolkein", "author": "Tolkien", "fuzzy": true, "note": "transposed letters"},
+    {"q": "orwel", "author": "Orwell", "fuzzy": false, "note": "the English stemmer reduces Orwell to orwel, so the main search answers"},
+    {"q": "atomic habbits", "expect": "OL17930368W", "fuzzy": true},
+    {"q": "the", "any": true, "fuzzy": true, "note": "stopword-only query"},
+    {"q": "it", "expect": "OL81613W", "fuzzy": true, "note": "Stephen King's It: a title that is a stopword"}
+  ]
+}

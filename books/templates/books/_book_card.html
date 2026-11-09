@@ -1,0 +1,11 @@
+<article class="book-card">
+  {% if book.cover_id %}
+    <img class="cover" src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-M.jpg" alt="Cover of {{ book.title }}" loading="lazy" width="60" height="90">
+  {% else %}
+    <div class="cover cover-missing" aria-hidden="true"></div>
+  {% endif %}
+  <div>
+    <h3><a href="{% url 'book_detail' book.id %}">{{ book.title }}</a></h3>
+    <p class="meta">{{ book.author_names|join:", " }}{% if book.first_publish_year %} · {{ book.first_publish_year }}{% endif %}</p>
+  </div>
+</article>

@@ -1,0 +1,36 @@
+{% extends "books/base.html" %}
+{% block title %}{% if form.q.value %}{{ form.q.value }} · {% endif %}Search · Book Recommendations{% endblock %}
+{% block content %}
+<h1>Search books</h1>
+{% include "books/_search_form.html" %}
+
+{% if result and searched %}
+<section aria-live="polite" class="results">
+  {% if result.fuzzy %}
+    <p class="notice">No exact matches. Showing close matches for “{{ form.cleaned_data.q }}”.</p>
+  {% endif %}
+  {% if year_filter %}
+    <p class="notice">Books without a known year are hidden by the year filter.</p>
+  {% endif %}
+
+  {% if result.books %}
+    {% if not result.fuzzy %}<p class="count">About {{ result.total }} book{{ result.total|pluralize }}</p>{% endif %}
+    <ol class="book-list">
+      {% for book in result.books %}<li>{% include "books/_book_card.html" %}</li>{% endfor %}
+    </ol>
+    {% if page > 1 or has_next %}
+    <nav class="pager" aria-label="Pages">
+      {% if page > 1 %}<a href="?{{ query_string }}&amp;page={{ page|add:'-1' }}" rel="prev">Previous</a>{% endif %}
+      <span>Page {{ page }}</span>
+      {% if has_next %}<a href="?{{ query_string }}&amp;page={{ page|add:'1' }}" rel="next">Next</a>{% endif %}
+    </nav>
+    {% endif %}
+  {% else %}
+    <div class="empty">
+      <p><strong>No books found{% if form.cleaned_data.q %} for “{{ form.cleaned_data.q }}”{% endif %}.</strong></p>
+      <p>Check the spelling, try the author's name{% if form.cleaned_data.genre or year_filter %}, or remove some filters{% endif %}.</p>
+    </div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

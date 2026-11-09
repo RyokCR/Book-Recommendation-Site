@@ -75,18 +75,22 @@ LIMIT 20 OFFSET %(offset)s;
 Used when the query has no searchable words left after stopwords are removed (`numnode(ts) = 0`, e.g. `the`), or when §4.1 returns no rows on page 1.
 
 ```sql
+-- in one transaction, so SET LOCAL works through the transaction pooler
+SET LOCAL pg_trgm.strict_word_similarity_threshold = 0.3;
 SELECT id, title, author_names, first_publish_year, cover_id
 FROM book
-WHERE lower(unaccent(%(q)s)) <% search_text      -- word_similarity above pg_trgm.word_similarity_threshold
+WHERE lower(unaccent(%(q)s)) <<% search_text   -- strict_word_similarity >= threshold, uses the trigram index
   AND <same filters as §4.1>
-ORDER BY word_similarity(lower(unaccent(%(q)s)), search_text) DESC, popularity DESC, id
+ORDER BY strict_word_similarity(lower(unaccent(%(q)s)), search_text) * ln(2 + popularity) DESC, id
 LIMIT 20;
 ```
 
-- `word_similarity` compares the query with the best-matching run of words in `search_text`, so `hobit` matches "the hobbit j r r tolkien" and `tolkein` matches the author.
+- **`strict_word_similarity`, not `word_similarity`.** The non-strict version matches trigrams across word boundaries. On the real catalog, `hobit` scored 0.67 against "rabbit howls" but only 0.625 against "the hobbit", so the fallback returned rabbit books. The strict version compares whole words only (0.27 vs 0.63).
+- **Threshold 0.3**, lower than the 0.5 default, because transposed letters score low: `tolkein` vs "tolkien" is 0.33.
+- **Ordered by similarity × popularity**, the same blend as §4.1. Ordering by similarity alone put *Pride/Prejudice* (0.71) above Austen's *Pride and Prejudice* (0.57) for `pride predjudice`.
+- Checked on the 50k catalog (2026-11-08): `hobit` → *The Hobbit*, `tolkein` → Tolkien's books, `harry poter` → Harry Potter, `orwel` → *Nineteen Eighty-Four* and *Animal Farm*, `atomic habbits` → *Atomic Habits*, `sapienss` → *Sapiens*, `the` → popular books with "the" in the title.
 - The page says **"No exact matches. Showing close matches for '…'"** above these results.
 - Only the first page of 20 is shown. A fuzzy result list longer than that isn't useful.
-- The threshold starts at the `pg_trgm` default (0.6) and is tuned with the test set.
 
 ### 4.3 Nothing found (FR-5)
 
@@ -110,26 +114,43 @@ About 20 curated genres, defined in `books/genres.py` as `key → (label, includ
 | `fantasy` | Fantasy | fantasy, magic, dragons, wizards | |
 | `science-fiction` | Science fiction | science fiction, dystopias, space flight | |
 | `mystery` | Mystery & detective | mystery, detective | |
-| `thriller` | Thriller & suspense | thriller, suspense | |
+| `thriller` | Thriller & suspense | thriller, thrillers, suspense | |
 | `romance` | Romance | romance, love stories | |
-| `historical-fiction` | Historical fiction | historical fiction, fiction, historical | |
+| `historical-fiction` | Historical fiction | historical fiction, "fiction, historical" | |
 | `horror` | Horror | horror, ghost stories | |
 | `humor` | Humor | humorous, humor | |
 | `children` | Children's | children's, juvenile | young adult |
 | `young-adult` | Young adult | young adult | |
-| `comics` | Comics & graphic novels | comic, graphic novel | |
+| `comics` | Comics & graphic novels | comic, comics, graphic novel(s) | |
 | `classics` | Classics & literature | classics, english literature, american literature | |
-| `biography` | Biography & memoir | biography, autobiography, memoir | |
-| `history` | History | history | fiction |
-| `science` | Science & nature | science, nature, physics, biology | science fiction |
-| `self-help` | Self-help & psychology | self-help, psychology, success | |
+| `biography` | Biography & memoir | biography, autobiography, memoir(s) | |
+| `history` | History | history | fiction, criticism, natural history |
+| `science` | Science & nature | science, nature, natural history, physics, biology | science fiction, political science, social science, military |
+| `self-help` | Self-help & psychology | self-help, psychology, success | "(psychology)" qualifiers such as *loss (psychology)*, which tag themes on novels |
 | `business` | Business & economics | business, economics, management, finance | |
 | `philosophy-religion` | Philosophy & religion | philosophy, religion, christianity | |
 | `poetry-drama` | Poetry & drama | poetry, drama, plays | |
-| `arts-hobbies` | Cooking, art & hobbies | cooking, art, music, crafts | |
+| `arts-hobbies` | Cooking, art & hobbies | cooking, art, music, crafts | military |
 
 - The UI shows the genres as a select list with book counts, computed once per import.
-- The patterns get checked against real subjects before the import that applies them: number of books per genre, plus a sample of matched subjects for each, to catch false matches.
+- `manage.py genre_report` shows books per genre and the most common matched subjects for each, computed from the current catalog's `subjects`. The 2026-11-08 run on the 50k catalog found the false matches now listed under Exclude (*history and criticism*, *political science*, *social science*, *military art and science*, *loss (psychology)*). See §6.1.1 for the resulting counts.
+
+#### 6.1.1 Genre counts
+
+`genre_report` on the 50k catalog, 2026-11-08, after the excludes above. A book can have several genres. 8,183 books (16%) have none, mostly literary fiction with only general subjects.
+
+| Genre | Books | | Genre | Books |
+|---|---|---|---|---|
+| Children's | 11,728 | | Self-help & psychology | 2,009 |
+| Romance | 11,640 | | Horror | 1,952 |
+| History | 6,078 | | Humor | 1,851 |
+| Fantasy | 5,120 | | Philosophy & religion | 1,744 |
+| Mystery & detective | 4,442 | | Business & economics | 1,727 |
+| Thriller & suspense | 3,312 | | Science & nature | 1,468 |
+| Science fiction | 3,110 | | Cooking, art & hobbies | 1,425 |
+| Biography & memoir | 3,091 | | Young adult | 1,367 |
+| Historical fiction | 2,374 | | Poetry & drama | 1,285 |
+| Classics & literature | 2,076 | | Comics & graphic novels | 1,245 |
 
 ### 6.2 Year range
 
@@ -144,7 +165,8 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 - 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
 - Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
-- With an `HX-Request` header, `/search` returns only the results block. The search form also works without JavaScript as a normal GET form, and its URL can be bookmarked and shared.
+- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. A partial response for htmx (`HX-Request`) isn't built yet, because the search page doesn't need it. It comes with the "books I like" autocomplete (§5).
+- Genre counts in the filter list are cached for an hour (Django's local-memory cache), since the catalog only changes on import.
 
 ## 8. Performance (NFR-1)
 
@@ -155,20 +177,20 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 ## 9. Search test set
 
-`eval/search_cases.json` holds queries with the book expected in the top 3 (by work ID), including:
+`eval/search_cases.json` holds 20 queries. Each one passes when its expected book (by work ID), an expected author, or simply any result shows up in the top 3. Each case also says whether the main search or the typo fallback should answer it.
 
-| Query | Expected in the top 3 |
+| Covers | Queries |
 |---|---|
-| `harry potter` | *Harry Potter and the Philosopher's Stone* |
-| `tolkien` | *The Hobbit* |
-| `dune` | *Dune* (not the box set) |
-| `garcia marquez` | *One Hundred Years of Solitude* (if in the catalog) |
-| `hobit` | *The Hobbit* (fallback) |
-| `pride prejudice` | *Pride and Prejudice* |
-| `sapiens` | *Sapiens* |
-| `the` | Any result (fallback, no error) |
+| Plain titles | `harry potter`, `pride prejudice`, `sapiens`, `atomic habits`, `nineteen eighty-four`, `great gatsby`, `hunger games` |
+| Ranking | `tolkien` → *The Hobbit*, not books about Tolkien; `dune` → *Dune*, not the box set |
+| Authors | `orwell`, `stephen king`, `garcia marquez` (accent folding) |
+| Stopwords | `to kill a mockingbird` (inside a title), `the` (nothing else), `it` (Stephen King's *It*) |
+| Typos (fallback) | `hobit`, `harry poter`, `tolkein`, `atomic habbits` |
+| Stemming | `orwel`: the English stemmer reduces "Orwell" to `orwel`, so the main search answers |
 
-`manage.py eval_search` runs the cases against the real catalog and prints pass or fail for each query. It's used to tune the ranking constant and the fallback threshold, and re-run after each import.
+`python manage.py eval_search` runs the cases against the current catalog. It prints PASS or FAIL per query, with the actual top 3 for failures, and exits with an error if any case fails. Run it after each import and after any ranking change.
+
+Result on 2026-11-09, 50k catalog: **20/20 passed.** *Frankenstein* was left out because it isn't in the catalog.
 
 ## 10. Decisions
 
