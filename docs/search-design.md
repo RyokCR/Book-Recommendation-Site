@@ -177,20 +177,20 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 ## 9. Search test set
 
-`eval/search_cases.json` holds queries with the book expected in the top 3 (by work ID), including:
+`eval/search_cases.json` holds 20 queries. Each one passes when its expected book (by work ID), an expected author, or simply any result shows up in the top 3. Each case also says whether the main search or the typo fallback should answer it.
 
-| Query | Expected in the top 3 |
+| Covers | Queries |
 |---|---|
-| `harry potter` | *Harry Potter and the Philosopher's Stone* |
-| `tolkien` | *The Hobbit* |
-| `dune` | *Dune* (not the box set) |
-| `garcia marquez` | A García Márquez book (*One Hundred Years of Solitude* isn't in the 50k catalog) |
-| `hobit` | *The Hobbit* (fallback) |
-| `pride prejudice` | *Pride and Prejudice* |
-| `sapiens` | *Sapiens* |
-| `the` | Any result (fallback, no error) |
+| Plain titles | `harry potter`, `pride prejudice`, `sapiens`, `atomic habits`, `nineteen eighty-four`, `great gatsby`, `hunger games` |
+| Ranking | `tolkien` → *The Hobbit*, not books about Tolkien; `dune` → *Dune*, not the box set |
+| Authors | `orwell`, `stephen king`, `garcia marquez` (accent folding) |
+| Stopwords | `to kill a mockingbird` (inside a title), `the` (nothing else), `it` (Stephen King's *It*) |
+| Typos (fallback) | `hobit`, `harry poter`, `tolkein`, `atomic habbits` |
+| Stemming | `orwel`: the English stemmer reduces "Orwell" to `orwel`, so the main search answers |
 
-`manage.py eval_search` runs the cases against the real catalog and prints pass or fail for each query. It's used to tune the ranking constant and the fallback threshold, and re-run after each import.
+`python manage.py eval_search` runs the cases against the current catalog. It prints PASS or FAIL per query, with the actual top 3 for failures, and exits with an error if any case fails. Run it after each import and after any ranking change.
+
+Result on 2026-11-09, 50k catalog: **20/20 passed.** *Frankenstein* was left out because it isn't in the catalog.
 
 ## 10. Decisions
 
