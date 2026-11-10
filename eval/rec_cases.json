@@ -1,0 +1,22 @@
+{
+  "_about": "Recommendation test set (AI-1, docs/recommendation-ranking.md §13). A case passes when at least one expect_any book is in the top 5, no expect_none book is, and (cover_all_seeds) every seed is the closest seed of at least one result. Cases without expectations are printed for review only.",
+  "cases": [
+    {"name": "The Hobbit", "seeds": ["OL27482W"], "expect_any": ["OL27479W", "OL27448W"]},
+    {"name": "Dune (tracks series saturation)", "seeds": ["OL893414W"], "expect_any": ["OL893461W", "OL893516W"]},
+    {"name": "Harry Potter and the Philosopher's Stone", "seeds": ["OL82563W"], "expect_any": ["OL82537W"]},
+    {"name": "Pride and Prejudice", "seeds": ["OL66554W"], "expect_any": ["OL66513W", "OL66562W"]},
+    {"name": "Atomic Habits", "seeds": ["OL17930368W"], "expect_any": ["OL2629977W", "OL16015154W"]},
+    {"name": "The Hunger Games", "seeds": ["OL5735363W"], "expect_any": ["OL5735360W", "OL14908941W"]},
+    {"name": "Twilight", "seeds": ["OL5720023W"], "expect_any": ["OL5720027W"]},
+    {"name": "The Da Vinci Code (slots 4-5 are weak matches at any beta: nothing else in the catalog scores above 0.5)", "seeds": ["OL76837W"], "expect_any": ["OL76833W"]},
+    {"name": "Jane Eyre", "seeds": ["OL1095427W"], "expect_any": ["OL1858668W", "OL1095397W"]},
+    {"name": "The Martian", "seeds": ["OL17091839W"], "expect_any": ["OL103134W", "OL81665W"]},
+    {"name": "Gone Girl (review only)", "seeds": ["OL16239762W"]},
+    {"name": "Nineteen Eighty-Four (review only: adaptations titled '1984' are a known limit)", "seeds": ["OL1168083W"]},
+    {"name": "MIXED Hobbit + Hunger Games + Harry Potter", "seeds": ["OL27482W", "OL5735363W", "OL82563W"], "cover_all_seeds": true},
+    {"name": "MIXED Dune + Pride and Prejudice", "seeds": ["OL893414W", "OL66554W"], "expect_any": ["OL66513W", "OL66562W"], "cover_all_seeds": true},
+    {"name": "MIXED It + Sapiens", "seeds": ["OL81613W", "OL17075811W"], "cover_all_seeds": true},
+    {"name": "MIXED Atomic Habits + It", "seeds": ["OL17930368W", "OL81613W"], "cover_all_seeds": true},
+    {"name": "MIXED five seeds: Hobbit, Dune, Pride and Prejudice, Twilight, Atomic Habits", "seeds": ["OL27482W", "OL893414W", "OL66554W", "OL5720023W", "OL17930368W"], "cover_all_seeds": true}
+  ]
+}

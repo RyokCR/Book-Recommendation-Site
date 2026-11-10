@@ -30,6 +30,8 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - `books/search.py`: search form validation and the search queries (docs/search-design.md §4–§7).
 - `books/genres.py`: the curated genres. `manage.py genre_report` shows how they classify the catalog.
 - `eval/search_cases.json` + `manage.py eval_search`: the search test set. Run it after imports and ranking changes.
+- `books/recommend.py`: recommendation SQL and the pure `rank()` function (docs/recommendation-ranking.md).
+- `eval/rec_cases.json` + `manage.py eval_recs`: the recommendation test set (AI-1). Run it after imports and ranking changes.
 - `books/tests.py`: all tests.
 - `.github/workflows/import-catalog.yml`: runs the import on GitHub Actions (manual **Run workflow**).
 - `.github/workflows/supabase-keep-alive.yml`: pings `/healthz` twice a week so Supabase doesn't pause.

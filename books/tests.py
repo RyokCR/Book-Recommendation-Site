@@ -239,3 +239,98 @@ class SearchTests(TestCase):
         self.assertContains(response, "Fantasy")
         self.assertEqual(self.client.get("/books/OL999W").status_code, 404)
         self.assertEqual(self.client.get("/books/not-an-id").status_code, 404)
+
+
+def rec_row(book_id, seed_id, sim, title=None, author="Author", popularity=100):
+    return {"id": book_id, "title": title or f"Book {book_id}", "author_names": [author], "first_publish_year": None,
+            "cover_id": None, "popularity": popularity, "seed_id": seed_id, "sim": sim}
+
+
+class RankTests(SimpleTestCase):
+    """books.recommend.rank (docs/recommendation-ranking.md §4–§7)."""
+
+    def ids(self, rows, seeds, **kwargs):
+        from books.recommend import rank
+
+        return [r.book["id"] for r in rank(rows, seeds, **kwargs)[0]]
+
+    def test_excludes_editions_and_box_sets(self):
+        seeds = {"S1": "The Hobbit"}
+        rows = [
+            rec_row("A", "S1", 0.9, title="The Hobbit", author="Charles Dixon"),  # adaptation, same title
+            rec_row("B", "S1", 0.9, title="The Hobbit (Graphic Novel)", author="X"),  # bracketed suffix
+            rec_row("C", "S1", 0.9, title="The Hunger Games Trilogy", author="Y"),
+            rec_row("D", "S1", 0.9, title="Catching Fire / Mockingjay", author="Z"),
+            rec_row("E", "S1", 0.9, title="The Hobbit, The Lord of the Rings", author="W"),
+            rec_row("F", "S1", 0.6, title="The Two Towers", author="J.R.R. Tolkien"),
+        ]
+        self.assertEqual(self.ids(rows, seeds), ["F"])
+
+    def test_popularity_lifts_well_known_books(self):
+        rows = [rec_row("OBSCURE", "S1", 0.74, popularity=20), rec_row("KNOWN", "S1", 0.70, popularity=8000)]
+        self.assertEqual(self.ids(rows, {"S1": "Seed"}), ["KNOWN", "OBSCURE"])
+
+    def test_seeds_take_turns(self):
+        seeds = {"DUNE": "Dune", "PRIDE": "Pride and Prejudice"}
+        rows = []
+        for i in range(6):  # a tight Dune cluster that would take every slot on score alone
+            rows += [rec_row(f"D{i}", "DUNE", 0.80 - i / 100, author=f"A{i}"), rec_row(f"D{i}", "PRIDE", 0.2, author=f"A{i}")]
+        for i in range(3):
+            rows += [rec_row(f"P{i}", "PRIDE", 0.60 - i / 100, author=f"B{i}"), rec_row(f"P{i}", "DUNE", 0.2, author=f"B{i}")]
+        ids = self.ids(rows, seeds)
+        self.assertEqual(len(ids), 5)
+        self.assertEqual(sum(i.startswith("P") for i in ids), 2)  # Dune, Pride, Dune, Pride, Dune
+
+    def test_author_cap_counts_earlier_pages(self):
+        rows = [rec_row(f"H{i}", "S1", 0.9 - i / 100, author="Frank Herbert") for i in range(4)]
+        rows.append(rec_row("OTHER", "S1", 0.5))
+        self.assertEqual(self.ids(rows, {"S1": "Seed"}), ["H0", "H1", "OTHER"])
+        self.assertEqual(self.ids(rows, {"S1": "Seed"}, shown_authors=["Frank Herbert"]), ["H0", "OTHER"])
+
+    def test_attribution_only_for_several_seeds_and_strong_links(self):
+        from books.recommend import rank
+
+        single = rank([rec_row("A", "S1", 0.9)], {"S1": "Seed"})[0][0]
+        self.assertFalse(single.attributed)
+        rows = [rec_row("A", "S1", 0.7), rec_row("A", "S2", 0.3), rec_row("B", "S2", 0.45, author="B"), rec_row("B", "S1", 0.1, author="B")]
+        recs = {r.book["id"]: r for r in rank(rows, {"S1": "One", "S2": "Two"})[0]}
+        self.assertEqual((recs["A"].best_seed, recs["A"].attributed), ("S1", True))
+        self.assertFalse(recs["B"].attributed)  # 0.45 < ATTRIBUTION_MIN_SIM
+
+
+class RecommendTests(TestCase):
+    """books.recommend.recommend against the database: SQL, seeds/exclude handling, show more."""
+
+    def setUp(self):
+        def vec(*values):
+            v = list(values) + [0.0] * (384 - len(values))
+            norm = sum(x * x for x in v) ** 0.5
+            return [x / norm for x in v]
+
+        specs = [  # (number, title, author, vector)
+            (1, "Seed Book", "Seed Author", vec(1, 0)),
+            (2, "Close One", "Author A", vec(0.9, 0.1)),
+            (3, "Close Two", "Author B", vec(0.8, 0.2)),
+            (4, "Far Away", "Author C", vec(0, 1)),
+            (5, "Seed Book", "Someone Else", vec(0.99, 0.01)),  # same title as the seed: excluded
+        ]
+        books = []
+        for n, title, author, _ in specs:
+            book = catalog.parse_work(work(n))
+            book.update(title=title, author_names=[author], popularity=100)
+            books.append(book)
+        catalog.load_books(books, [s[3] for s in specs])
+
+    def test_recommend(self):
+        from books.recommend import recommend
+
+        result = recommend(["OL1W"])
+        ids = [r.book["id"] for r in result.items]
+        self.assertEqual(ids[:2], ["OL2W", "OL3W"])
+        self.assertNotIn("OL1W", ids)  # never the seed (FR-11)
+        self.assertNotIn("OL5W", ids)  # nor another edition of it
+        self.assertEqual(result.seeds, {"OL1W": "Seed Book"})
+
+        page2 = recommend(["OL1W"], exclude_ids=ids)
+        self.assertFalse(set(ids) & {r.book["id"] for r in page2.items})  # show more: no repeats (FR-19)
+        self.assertEqual(recommend(["OL999W"]).items, [])  # unknown seed

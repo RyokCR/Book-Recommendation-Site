@@ -141,7 +141,7 @@ def attach_authors(books, names):
     return kept
 
 
-def _normalize(text):
+def normalize_title(text):
     text = re.split(r"[(\[]", text.lower(), maxsplit=1)[0]  # drop "(Series, Book 1)", "[collection/set]"
     return " ".join(re.findall(r"\w+", text))
 
@@ -157,7 +157,7 @@ def dedupe(books):
     seen = set()
     kept = []
     for book in books:
-        key = (_normalize(book["title"]), _normalize(book["author_names"][0]))
+        key = (normalize_title(book["title"]), normalize_title(book["author_names"][0]))
         if key not in seen:
             seen.add(key)
             kept.append(book)

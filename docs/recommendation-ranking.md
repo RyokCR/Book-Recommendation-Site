@@ -55,7 +55,9 @@ score(b) = w · mean(b) + (1 − w) · max(b) + β · ln(2 + popularity(b))
 ```
 
 - `w = 0.5` (unchanged): `w = 1` is pure average behaviour and `w = 0` is pure per-book behaviour. With one seed, `mean = max`, so `w` has no effect.
-- **`β = 0.03`, the popularity term (new in v0.2).** Without it, the closest vectors were mostly obscure books with 15–30 readers: fan sequels for *Pride and Prejudice*, little-known habit books for *Atomic Habits*. Well-known matches (*Emma*, *The 7 Habits of Highly Effective People*, *Dune Messiah*) ranked below them. `ln(2 + popularity)` ranges from about 2.8 (15 readers) to 11 (65k readers), so β = 0.03 adds 0.08–0.33. That's enough to lift well-known books, but not enough to beat a clearly better match. It's the same idea as the search ranking (search-design.md §4.1).
+- **`β = 0.02`, the popularity term (new in v0.2).** Without it, the closest vectors were mostly obscure books with 15–30 readers: fan sequels for *Pride and Prejudice*, little-known habit books for *Atomic Habits*. Well-known matches (*Emma*, *The 7 Habits of Highly Effective People*, *Dune Messiah*) ranked below them. `ln(2 + popularity)` ranges from about 2.8 (15 readers) to 11 (65k readers), so β = 0.02 adds 0.06–0.22. That's enough to lift well-known books, but not enough to beat a clearly better match. It's the same idea as the search ranking (search-design.md §4.1).
+
+  The probe started with 0.03. The sweep in §13 chose 0.02: the smallest value that passes every case the ranking controls. Smaller values let obscure books win again (*Pride and Prejudice*, Dune + P&P). Larger values only add more lift to popular weak matches.
 
 ## 5. Exclusions (new in v0.2)
 
@@ -107,7 +109,7 @@ All parameters live in configuration and are recorded with results (AI-4).
 |---|---|---|
 | `K` | 100 | Neighbours per probe, before the extras. Was 20 in v0.1. |
 | `w` | 0.5 | Weight of the mean score versus the max score. |
-| `β` | 0.03 | Popularity weight (§4). |
+| `β` | 0.02 | Popularity weight (§4). Chosen by the sweep in §13. |
 | `TOP_N` | 5 | FR-10. |
 | `MAX_PER_AUTHOR` | 2 | FR-12. Counts the first author only. |
 | `MAX_PAGES` | 3 | FR-19. Caps "show more" pages and the size of `exclude`. |
@@ -165,7 +167,31 @@ Server time: 2–10 ms per query once the vector index is in memory. One cold qu
 
 ## 13. Evaluation
 
-- `eval/rec_cases.json` (AI-1): about 15 seed sets with books that should, or shouldn't, appear in the top 5. It includes single seeds, related seeds, mixed-genre seeds (where turns matter most), and the *Dune* case to track series saturation.
-- `manage.py eval_recs` runs them and prints each top 5 with scores and attributions, so parameter changes (`w`, `β`, `K`) can be compared.
-- Check that "show more" pages contain no repeats and respect the author cap across pages.
-- If the average-vector probe rarely changes the top `TOP_N`, drop it. Scoring by `mean` keeps the averaging behaviour.
+`eval/rec_cases.json` (AI-1) holds 17 seed sets:
+- 10 single seeds;
+- 2 review-only cases (*Gone Girl*, and *Nineteen Eighty-Four* for the adaptation limit);
+- 5 mixed selections, from two up to five seeds.
+
+A case passes when at least one `expect_any` book is in the top 5, no `expect_none` book is, and, for `cover_all_seeds`, every seed is the closest seed of at least one result.
+
+`python manage.py eval_recs [--w W] [--beta B] [--quiet]` runs the cases against the current catalog. It prints each top 5 with scores and attributions, and exits with an error if any case fails. `--w` and `--beta` override the parameters, for comparing settings.
+
+**β sweep, 2026-11-09, 50k catalog:**
+
+| β | Passed | Failing cases |
+|---|---|---|
+| 0 | 12/17 | *Harry Potter*, *Pride and Prejudice*, *Atomic Habits*, Dune + P&P: obscure books win |
+| 0.01 | 14/17 | *Pride and Prejudice*, Dune + P&P |
+| 0.015 | 15/17 | Dune + P&P |
+| **0.02** | **17/17** | none |
+| 0.025, 0.03 | 17/17 | none, but more lift for popular weak matches |
+
+The Da Vinci Code case originally also expected *Cujo* and *New Moon* to stay out of the top 5. It failed at every β, including 0, because after Dan Brown's books and *Secrets of the Code* nothing else in the catalog scores above 0.5. Slots 4–5 are weak matches whatever the weights are, so that expectation was dropped. It's a gap in the catalog, not in the ranking.
+
+**Result with the v0.2 parameters: 17/17.**
+
+Observations to revisit once the UI is live:
+- *Stephen King* results for an *It* seed have similarities of 0.47–0.50, just under `ATTRIBUTION_MIN_SIM`, so they show no "Most similar to" label.
+- Companion books still reach the top 5 for *The Hobbit* and *Harry Potter* (§12).
+
+Still to do: check that "show more" pages contain no repeats and respect the author cap across pages. The unit test in `books/tests.py` covers no repeats; the author cap across pages is covered by `RankTests`.
