@@ -99,7 +99,7 @@ If both paths return nothing: "No books found for '…'". Then a hint: check the
 ## 5. Autocomplete (`GET /suggest`, FR-6)
 
 - Input: `q`, 2–100 characters. Fired by htmx on `input changed delay:250ms`.
-- The words are extracted with `\w+` (after `unaccent`), so no `tsquery` syntax gets through. All but the last are joined with `&`, and the last gets `:*` (prefix match): `harry pot` → `harry & pot:*`.
+- The words are extracted in SQL with `[[:alnum:]]+` (after `unaccent`), so no `tsquery` syntax gets through. All but the last are joined with `&`, and the last gets `:*` (prefix match): `harry pot` → `harry & pot:*`. Input with no words gives a NULL query, which matches nothing.
 - Same ranking as §4.1, `LIMIT 8`, returning title, first author, year and an "add" button.
 - No typo fallback while typing; partial words would trigger too many fuzzy matches. Stopword-only input (`the`) returns nothing until more is typed.
 
@@ -165,7 +165,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 - 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
 - Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
-- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. A partial response for htmx (`HX-Request`) isn't built yet, because the search page doesn't need it. It comes with the "books I like" autocomplete (§5).
+- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. It doesn't use htmx. The only htmx partial for search is the autocomplete (§5), on the home page.
 - Genre counts in the filter list are cached for an hour (Django's local-memory cache), since the catalog only changes on import.
 
 ## 8. Performance (NFR-1)
@@ -173,7 +173,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 - **Put the Render service in Virginia (us-east),** the same region as Supabase (us-east-1). The current service is in Oregon, the default, which adds a cross-country round trip to every query. Render can't move a service, so this means recreating it from the blueprint with `region: virginia` in `render.yaml`. The URL changes, so `SITE_URL` must be updated.
 - All search paths use indexes: GIN on `search`, GIN trigram on `search_text`, GIN on `genres`, B-tree on `first_publish_year`.
 - `count(*) OVER ()` counts all matches for the "About N books" line. At 50k books this is cheap. If it becomes slow, show "more than 1,000" instead of an exact count.
-- **Check:** the `measure-latency` workflow (system-design.md §10) times 13 typical searches and 2 book pages against the deployed site from GitHub's servers. Search p95 must be under 1 s. Add `/suggest` when it exists.
+- **Check:** the `measure-latency` workflow (system-design.md §10) times 13 typical searches, 5 autocomplete queries and 2 book pages against the deployed site from GitHub's servers. Search and autocomplete p95 must each be under 1 s. First run, 2026-11-09: p95 458 ms, which passes. The slowest query is `the` (~480 ms, see system-design.md §10).
 
 ## 9. Search test set
 

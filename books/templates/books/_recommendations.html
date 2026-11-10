@@ -1,0 +1,19 @@
+{% comment %}One page of recommendations (FR-10, FR-13, FR-18, FR-19). "Show more" replaces its own .more box with the next page.{% endcomment %}
+{% if start == 1 %}<h2 id="recs-heading" tabindex="-1" autofocus>Recommended for you</h2>{% endif %}
+{% if items %}
+<ol class="book-list" start="{{ start }}"{% if start > 1 %} tabindex="-1" autofocus aria-label="Recommendations {{ start }} to {{ shown|length }}"{% endif %}>
+  {% for rec, similar_to in items %}<li>{% include "books/_book_card.html" with book=rec.book %}</li>{% endfor %}
+</ol>
+{% elif start == 1 %}<p class="notice">No recommendations found for these books.</p>{% endif %}
+<div class="more">
+  {% if result.has_more %}
+  <form hx-post="{% url 'recommendations' %}" hx-target="closest .more" hx-swap="outerHTML" hx-disabled-elt="find button">
+    {% csrf_token %}
+    {% for id in seeds %}<input type="hidden" name="seed" value="{{ id }}">{% endfor %}
+    {% for id in shown %}<input type="hidden" name="exclude" value="{{ id }}">{% endfor %}
+    <button type="submit">Show more</button> <span class="htmx-indicator meta">Finding more books…</span>
+  </form>
+  {% elif items %}
+  <p class="meta">No more recommendations for these books.</p>
+  {% endif %}
+</div>

@@ -100,6 +100,24 @@ def search(q="", genre="", year_from=None, year_to=None, page=1):
     return SearchResult(books, len(books), fuzzy=bool(books))
 
 
+SUGGEST_LIMIT = 8
+
+
+def suggest(q):
+    """Autocomplete matches while typing (FR-6, §5): `harry pot` -> `harry & pot:*`.
+
+    Words are extracted in SQL after unaccent, so no tsquery syntax gets through (NFR-5).
+    No words, or stopwords only, gives an empty or NULL query that matches nothing.
+    """
+    return list(Book.objects.raw(
+        "WITH q AS (SELECT to_tsquery('english', NULLIF(array_to_string(ARRAY("
+        "  SELECT (regexp_matches(unaccent(%(q)s), '[[:alnum:]]+', 'g'))[1]), ' & '), '') || ':*') AS ts) "
+        f"SELECT {_COLUMNS} FROM book b, q WHERE b.search @@ q.ts "
+        "ORDER BY ts_rank(b.search, q.ts) * ln(2 + b.popularity) DESC, b.id LIMIT %(limit)s",
+        {"q": q, "limit": SUGGEST_LIMIT},
+    ))
+
+
 def genre_counts():
     """Books per genre for the filter list. The catalog only changes on import, so cache for an hour."""
 

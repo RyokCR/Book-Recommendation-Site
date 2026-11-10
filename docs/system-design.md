@@ -79,7 +79,7 @@ Holds the rate limits and the daily LLM quota (NFR-4). The counters live in Post
 
 | Column | Type | Notes |
 |---|---|---|
-| `key` | `text` | `ip:<sha256(ip + IP_HASH_SALT)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
+| `key` | `text` | `ip:<sha256(SECRET_KEY + ip)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
 | `window_start` | `timestamptz` | Start of the minute window (per IP) or day window (global) |
 | `count` | `int` | Requests for `ip:` keys. **Tokens** for `llm:global`, incremented by the `usage.total_tokens` of each LLM response, because Groq's tokens-per-day limit is the one that binds first (§5.1). |
 
@@ -131,7 +131,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 | `GET /healthz` | none | `ok` after a pgvector query on `book` | Supabase keep-alive (§9) |
 
 **Validation (NFR-5):**
-- Every ID must match `OL\d+W` and exist in `book`. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message.
+- Every ID must match `OL\d+W`, and every `seed` must exist in `book`. `exclude` IDs are only format-checked: an unknown one excludes nothing. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message, which htmx shows in place of the results (`responseHandling` in `base.html` swaps 4xx responses).
 - `seed` and `exclude` must not overlap.
 - Text queries are trimmed and length-capped.
 
@@ -143,7 +143,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 - When a limit is hit:
   - `/recommendations` returns a 429 partial ("Too many requests, try again in a minute").
   - `/explanations` returns the FR-17 fallback.
-- The client IP is taken from the `x-forwarded-for` header set by Render's proxy (the first entry).
+- The client IP is taken from the `True-Client-IP` header (or `CF-Connecting-IP`), set by the Cloudflare edge in front of Render. Render doesn't document either header, hence the checks below. Not `X-Forwarded-For`: Render appends to it instead of replacing it, so its first entry is whatever the client sent. The `measure-latency` workflow checks that a forged `True-Client-IP` is overwritten (§10).
 
 ## 4. Request flows
 
@@ -169,7 +169,7 @@ sequenceDiagram
 sequenceDiagram
   Browser->>Django: POST /recommendations (seed×n, exclude×m)
   Django->>Postgres: usage_counter (per IP)
-  Django->>Postgres: candidate pool + (candidate, seed) similarities<br/>(one query, recommendation-ranking.md §9)
+  Django->>Postgres: candidate pool + (candidate, seed) similarities<br/>(one query, recommendation-ranking.md §10)
   Django->>Django: score, diversity filter, top 5, attribution
   Django-->>Browser: 5 cards + placeholders (hx-trigger="load")
   Browser->>Django: POST /explanations (seed×n, rec×5)
@@ -185,12 +185,12 @@ sequenceDiagram
 
 ### 4.3 Show more (FR-19)
 
-- The browser collects the IDs of every card shown so far and sends them as `exclude` with the same `seed` list. The server reruns the full ranking, as described in [recommendation-ranking.md](recommendation-ranking.md) §7.
+- The browser collects the IDs of every card shown so far and sends them as `exclude` with the same `seed` list. The server reruns the full ranking, as described in [recommendation-ranking.md](recommendation-ranking.md) §8.
 - After `MAX_PAGES`, or when fewer than 5 candidates are left, the response shows "No more recommendations" in place of the button.
 
 ### 4.4 Client-side state (FR-6–FR-9)
 
-- The "books I like" list is held in the page as hidden `seed` inputs inside a form. About 20 lines of inline JavaScript mirror it to `sessionStorage`, so it survives a page reload but nothing is stored on the server.
+- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author and year per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
 - The "add" button is disabled once 5 books are selected (FR-7). Each item in the list has a remove button (FR-8).
 - The "Get recommendations" button is disabled while the list is empty.
 
@@ -289,7 +289,7 @@ All values live in Django settings and are read from environment variables where
 | Setting | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | env | Supabase **pooler** URL (transaction mode, port 6543) |
-| `SECRET_KEY`, `LLM_API_KEY`, `IP_HASH_SALT` | env | Secrets. Server-side only (NFR-5). |
+| `SECRET_KEY`, `LLM_API_KEY` | env | Secrets. Server-side only (NFR-5). `SECRET_KEY` also salts the IP hashes (§2.2), so rotating it just resets the rate-limit windows. |
 | `LLM_BASE_URL`, `LLM_MODEL` | env | Groq, `openai/gpt-oss-120b` by default (§5.1) |
 | `LLM_TIMEOUT_S` | 8 | Keeps explanations within the 5 s target in most cases (NFR-2) |
 | `PROMPT_VERSION` | `v1` | AI-4 |
@@ -297,7 +297,7 @@ All values live in Django settings and are read from environment variables where
 | `CATALOG_SIZE` | 50,000 (§7) | Import only; the `catalog_size` input of the import workflow |
 | `RATE_LIMIT_PER_MIN` | 10 | Per IP, recommendation and explanation requests combined |
 | `LLM_DAILY_TOKEN_QUOTA` | 180,000 | About 90% of the 200K tokens/day limit for `gpt-oss-120b` (§5.1) |
-| `K`, `W`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `DUP_SIM`, `ATTRIBUTION_MIN_SIM` | see ranking doc | Ranking parameters |
+| `K`, `W`, `BETA`, `TOP_N`, `MAX_PER_AUTHOR`, `MAX_PAGES`, `ATTRIBUTION_MIN_SIM` | see ranking doc §9 | Ranking parameters |
 | `GENRES` | §2.4 | Genre filter |
 
 Django database settings for the pooler:
@@ -334,7 +334,10 @@ Django database settings for the pooler:
   - Runs the hand-curated cases in `eval/cases.json` (10–20 seed sets, including mixed-genre sets and "show more" pages).
   - Prints the recommendations, attributions and explanations.
   - Writes the results, with `EMBED_MODEL`, `LLM_MODEL`, `PROMPT_VERSION` and the ranking parameters, to `docs/eval-results.md` for manual review.
-- **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 15 search and book-page URLs several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there. Add `/recommendations` to it when that exists, and record the results here.
+- **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 13 searches, 5 autocomplete queries, 2 book pages and 4 recommendation requests (1, 3 and 5 books, and a "show more" page) several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) per group in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there.
+  - The recommendation POSTs take the CSRF cookie and token from the home page, and are spaced 6.5 s apart to stay under `RATE_LIMIT_PER_MIN` (they all come from one runner IP).
+  - A last step sends 21 quick POSTs, each with a different forged `True-Client-IP`. At least one must get a 429, otherwise the header can be forged and the rate limit dodged (§3). If Render ever stops sending a Cloudflare client IP header, the app logs "No Cloudflare client IP header" on every request and the limit becomes site-wide; check the Render logs after a run.
+  - **2026-11-09, Render Virginia, 50k catalog, 3 rounds:** search median **87 ms**, p95 **458 ms** (39 requests), so NFR-1 passes. Book pages: median 80 ms, p95 101 ms. Full-text queries take 75–90 ms, typo-fallback queries ~150 ms, and the stopword-only query `the` ~480 ms. That last one is the slowest path, because nearly every title matches the trigram fallback and all of them get sorted.
 
 ## 11. Repository layout
 
@@ -379,8 +382,8 @@ docs/
 | FR-6, FR-7, FR-8, FR-9 | `GET /suggest`, §4.4 |
 | FR-10, FR-11, FR-12, FR-13 | `POST /recommendations`, `recommend.py`, ranking doc |
 | FR-14, FR-15, FR-16, FR-17 | `POST /explanations`, §5, §4.2 |
-| FR-18 | `recommend.py` attribution, ranking doc §6 |
-| FR-19 | §4.3, ranking doc §7 |
+| FR-18 | `recommend.py` attribution, ranking doc §7 |
+| FR-19 | §4.3, ranking doc §8 |
 | DR-1 to DR-8 | §6 |
 | NFR-1, NFR-2 | §2.1 indexes, §10 performance check |
 | NFR-3 | §1 stack, §8 `LLM_DAILY_TOKEN_QUOTA` |

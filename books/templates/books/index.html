@@ -1,6 +1,89 @@
 {% extends "books/base.html" %}
+{% load static %}
 {% block content %}
 <h1>Find your next book</h1>
-<p>Search 50,000 books from Open Library by title or author, or browse by genre.</p>
-{% include "books/_search_form.html" %}
+
+<section class="likes" aria-labelledby="likes-heading">
+  <h2 id="likes-heading">Books you like</h2>
+  <p>Pick 1 to 5 books you enjoyed, and get suggestions for what to read next.</p>
+  <label for="suggest-q">Find a book to add</label>
+  <input type="search" id="suggest-q" name="q" maxlength="100" autocomplete="off" placeholder="Title or author"
+         hx-get="{% url 'suggest' %}" hx-trigger="input changed delay:250ms, search" hx-target="#suggestions" hx-sync="this:replace">
+  <ul id="suggestions" class="suggestions" aria-live="polite"></ul>
+
+  <form id="likes-form" hx-post="{% url 'recommendations' %}" hx-target="#recs" hx-disabled-elt="find button[type=submit]">
+    {% csrf_token %}
+    <ol id="likes" class="likes-list"></ol>
+    <p id="likes-status" class="meta" aria-live="polite"></p>
+    <button type="submit" id="recommend-btn" disabled>Get recommendations</button>
+    <span class="htmx-indicator meta">Finding books…</span>
+  </form>
+</section>
+
+<section id="recs" class="recs" aria-labelledby="recs-heading"></section>
+
+<section aria-labelledby="search-heading">
+  <h2 id="search-heading">Search the catalog</h2>
+  <p>Search 50,000 books from Open Library by title or author, or browse by genre.</p>
+  {% include "books/_search_form.html" %}
+</section>
+
+<script src="{% static 'books/htmx.min.js' %}"></script>
+<script>
+// "Books you like" (FR-6–FR-9, system-design §4.4): kept in sessionStorage, never sent until recommendations are requested.
+(() => {
+  const MAX = 5, list = document.getElementById("likes"), status = document.getElementById("likes-status");
+  let likes = [];
+  try { likes = JSON.parse(sessionStorage.getItem("likes")) || []; } catch (e) {}
+
+  function syncButtons() {
+    document.querySelectorAll("#suggestions .add").forEach(btn => {
+      const added = likes.some(b => b.id === btn.dataset.id);
+      btn.disabled = added || likes.length >= MAX;
+      btn.textContent = added ? "Added" : "Add";
+    });
+  }
+
+  function render() {
+    try { sessionStorage.setItem("likes", JSON.stringify(likes)); } catch (e) {}
+    list.replaceChildren(...likes.map(b => {  // textContent only: titles never become HTML
+      const li = document.createElement("li"), seed = document.createElement("input"), remove = document.createElement("button");
+      Object.assign(seed, { type: "hidden", name: "seed", value: b.id });
+      Object.assign(remove, { type: "button", className: "remove", textContent: "Remove" });
+      remove.dataset.id = b.id;
+      remove.setAttribute("aria-label", `Remove ${b.title}`);
+      const title = document.createElement("strong"), meta = document.createElement("span");
+      title.textContent = b.title;
+      meta.className = "meta";
+      meta.textContent = ` ${b.meta}`;
+      li.append(seed, title, meta, " ", remove);
+      return li;
+    }));
+    status.textContent = likes.length === 0 ? "No books yet. Search above and press Add."
+      : likes.length >= MAX ? `${MAX} of ${MAX} books: remove one to add another.` : `${likes.length} of ${MAX} books.`;
+    document.getElementById("recommend-btn").disabled = likes.length === 0;  // FR-7: at least 1 book
+    syncButtons();
+  }
+
+  document.addEventListener("click", e => {
+    const add = e.target.closest(".add"), remove = e.target.closest(".remove");
+    if (add && likes.length < MAX && !likes.some(b => b.id === add.dataset.id)) {
+      likes.push({ id: add.dataset.id, title: add.dataset.title, meta: add.dataset.meta });
+      render();
+    } else if (remove) {
+      likes = likes.filter(b => b.id !== remove.dataset.id);
+      render();
+      document.getElementById("suggest-q").focus();  // the clicked button is gone; keep keyboard focus on the page
+    }
+  });
+  document.body.addEventListener("htmx:afterSwap", syncButtons);
+  // Server errors and lost connections: say so where the results would have gone.
+  ["htmx:responseError", "htmx:sendError"].forEach(name => document.body.addEventListener(name, e => {
+    const p = document.createElement("p");
+    Object.assign(p, { className: "notice", role: "alert", textContent: "Something went wrong. Please try again." });
+    e.detail.target.replaceChildren(p);
+  }));
+  render();
+})();
+</script>
 {% endblock %}

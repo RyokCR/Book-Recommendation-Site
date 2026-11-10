@@ -28,8 +28,13 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - `books/catalog.py`: dump parsing, selection, dedupe and the catalog load. Pure functions, testable without torch.
 - `books/management/commands/import_catalog.py`: the import command (needs `requirements-import.txt`).
 - `books/search.py`: search form validation and the search queries (docs/search-design.md §4–§7).
+- `books/templates/books/index.html`: home page with the "books I like" panel and its inline JavaScript (system-design §4.4).
+- `books/static/books/htmx.min.js`: htmx 2.0.4, vendored (no CDN, no build step).
 - `books/genres.py`: the curated genres. `manage.py genre_report` shows how they classify the catalog.
 - `eval/search_cases.json` + `manage.py eval_search`: the search test set. Run it after imports and ranking changes.
+- `books/recommend.py`: recommendation SQL and the pure `rank()` function (docs/recommendation-ranking.md).
+- `books/ratelimit.py`: per-IP rate limit on `POST /recommendations` (NFR-4), counted in `usage_counter`.
+- `eval/rec_cases.json` + `manage.py eval_recs`: the recommendation test set (AI-1). Run it after imports and ranking changes.
 - `books/tests.py`: all tests.
 - `.github/workflows/import-catalog.yml`: runs the import on GitHub Actions (manual **Run workflow**).
 - `.github/workflows/supabase-keep-alive.yml`: pings `/healthz` twice a week so Supabase doesn't pause.
