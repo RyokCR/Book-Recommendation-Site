@@ -1,17 +1,27 @@
 """Per-IP rate limit on recommendation requests (NFR-4; system-design §2.2, §3)."""
 
 import hashlib
+import logging
 import random
 
 from django.conf import settings
 from django.db import connection
 from django.utils import timezone
 
+logger = logging.getLogger(__name__)
+
 
 def client_ip(request):
-    # Render sits behind Cloudflare, which sets True-Client-IP. Render only appends to X-Forwarded-For,
-    # so its first entry is whatever the client sent and can't be trusted. REMOTE_ADDR: local runs.
-    return request.META.get("HTTP_TRUE_CLIENT_IP") or request.META.get("REMOTE_ADDR", "")
+    """The visitor's IP as set by the Cloudflare edge in front of Render (system-design §3).
+
+    Not X-Forwarded-For: Render appends to it, so its first entry is whatever the client sent.
+    The measure-latency workflow checks that a forged True-Client-IP doesn't dodge the limit.
+    """
+    ip = request.META.get("HTTP_TRUE_CLIENT_IP") or request.META.get("HTTP_CF_CONNECTING_IP")
+    if not ip and not settings.DEBUG:
+        # Every visitor would share Render's proxy address, so the limit would be site-wide.
+        logger.warning("No Cloudflare client IP header; rate limiting on REMOTE_ADDR")
+    return ip or request.META.get("REMOTE_ADDR", "")
 
 
 def allow(request):

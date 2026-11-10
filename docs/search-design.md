@@ -173,7 +173,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 - **Put the Render service in Virginia (us-east),** the same region as Supabase (us-east-1). The current service is in Oregon, the default, which adds a cross-country round trip to every query. Render can't move a service, so this means recreating it from the blueprint with `region: virginia` in `render.yaml`. The URL changes, so `SITE_URL` must be updated.
 - All search paths use indexes: GIN on `search`, GIN trigram on `search_text`, GIN on `genres`, B-tree on `first_publish_year`.
 - `count(*) OVER ()` counts all matches for the "About N books" line. At 50k books this is cheap. If it becomes slow, show "more than 1,000" instead of an exact count.
-- **Check:** the `measure-latency` workflow (system-design.md §10) times 13 typical searches and 2 book pages against the deployed site from GitHub's servers. Search p95 must be under 1 s. Add `/suggest` when it exists. First run, 2026-11-09: p95 458 ms, which passes. The slowest query is `the` (~480 ms, see system-design.md §10).
+- **Check:** the `measure-latency` workflow (system-design.md §10) times 13 typical searches, 5 autocomplete queries and 2 book pages against the deployed site from GitHub's servers. Search and autocomplete p95 must each be under 1 s. First run, 2026-11-09: p95 458 ms, which passes. The slowest query is `the` (~480 ms, see system-design.md §10).
 
 ## 9. Search test set
 

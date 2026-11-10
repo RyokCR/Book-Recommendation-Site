@@ -143,7 +143,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 - When a limit is hit:
   - `/recommendations` returns a 429 partial ("Too many requests, try again in a minute").
   - `/explanations` returns the FR-17 fallback.
-- The client IP is taken from the `True-Client-IP` header, set by the Cloudflare edge in front of Render. Not `X-Forwarded-For`: Render appends to it instead of replacing it, so its first entry is whatever the client sent. Checked after deploy by sending requests with a forged `True-Client-IP` (it must be overwritten, so the limit still applies).
+- The client IP is taken from the `True-Client-IP` header (or `CF-Connecting-IP`), set by the Cloudflare edge in front of Render. Render doesn't document either header, hence the checks below. Not `X-Forwarded-For`: Render appends to it instead of replacing it, so its first entry is whatever the client sent. The `measure-latency` workflow checks that a forged `True-Client-IP` is overwritten (§10).
 
 ## 4. Request flows
 
@@ -334,7 +334,9 @@ Django database settings for the pooler:
   - Runs the hand-curated cases in `eval/cases.json` (10–20 seed sets, including mixed-genre sets and "show more" pages).
   - Prints the recommendations, attributions and explanations.
   - Writes the results, with `EMBED_MODEL`, `LLM_MODEL`, `PROMPT_VERSION` and the ranking parameters, to `docs/eval-results.md` for manual review.
-- **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 15 search and book-page URLs several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there. Add `/recommendations` to it when that exists, and record the results here.
+- **Performance check (NFR-1, NFR-2):** the manual `measure-latency` GitHub Actions workflow wakes the live site, then requests 13 searches, 5 autocomplete queries, 2 book pages and 4 recommendation requests (1, 3 and 5 books, and a "show more" page) several times from GitHub's servers. It reports the median and p95 server time (first byte minus connection setup) per group in the run summary. Timing from the developer's machine isn't usable, because connection setup alone takes seconds there.
+  - The recommendation POSTs take the CSRF cookie and token from the home page, and are spaced 6.5 s apart to stay under `RATE_LIMIT_PER_MIN` (they all come from one runner IP).
+  - A last step sends 21 quick POSTs, each with a different forged `True-Client-IP`. At least one must get a 429, otherwise the header can be forged and the rate limit dodged (§3). If Render ever stops sending a Cloudflare client IP header, the app logs "No Cloudflare client IP header" on every request and the limit becomes site-wide; check the Render logs after a run.
   - **2026-11-09, Render Virginia, 50k catalog, 3 rounds:** search median **87 ms**, p95 **458 ms** (39 requests), so NFR-1 passes. Book pages: median 80 ms, p95 101 ms. Full-text queries take 75–90 ms, typo-fallback queries ~150 ms, and the stopword-only query `the` ~480 ms. That last one is the slowest path, because nearly every title matches the trigram fallback and all of them get sorted.
 
 ## 11. Repository layout

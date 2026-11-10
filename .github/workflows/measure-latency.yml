@@ -1,5 +1,6 @@
-# Measures search latency on the live site (NFR-1: search p95 < 1 s) from GitHub's servers,
-# because timing from the developer's network is dominated by slow connection setup.
+# Measures latency on the live site from GitHub's servers (NFR-1: search p95 < 1 s; NFR-2: recommendations
+# p95 < 2 s), because timing from the developer's network is dominated by slow connection setup.
+# Then checks that the per-IP rate limit can't be dodged with a forged True-Client-IP header (NFR-4).
 name: measure-latency
 on:
   workflow_dispatch:
@@ -26,37 +27,80 @@ jobs:
             "/search?q=hobit" "/search?q=harry+poter" "/search?q=the"
             "/search?genre=fantasy" "/search?q=love&genre=romance&year_from=1990&year_to=2010"
             "/search?q=history&page=3" "/books/OL27482W" "/books/OL82563W"
+            "/suggest?q=ha" "/suggest?q=harry+pot" "/suggest?q=tolk" "/suggest?q=the+hun" "/suggest?q=garcia+mar"
           )
+          # label|form data: one book, three, page 2 of three ("show more"), five
+          recs=(
+            "1 seed|seed=OL27482W"
+            "3 seeds|seed=OL27482W&seed=OL5735363W&seed=OL82563W"
+            "3 seeds, page 2|seed=OL27482W&seed=OL5735363W&seed=OL82563W&exclude=OL14908941W&exclude=OL27479W&exclude=OL82537W&exclude=OL5735360W&exclude=OL27448W"
+            "5 seeds|seed=OL27482W&seed=OL893414W&seed=OL66554W&seed=OL5720023W&seed=OL17930368W"
+          )
+          # POST needs Django's CSRF cookie and token from the home page, and an Origin header over HTTPS.
+          curl -fsS -c jar.txt -o home.html "$SITE_URL/"
+          token=$(grep -o 'name="csrfmiddlewaretoken" value="[^"]*"' home.html | head -1 | cut -d'"' -f4)
+          post() {
+            curl -fsS -o /dev/null -b jar.txt -H "Origin: $SITE_URL" -H "Referer: $SITE_URL/" \
+              --data "csrfmiddlewaretoken=$token&${1#*|}" \
+              -w "%{time_appconnect} %{time_starttransfer} POST /recommendations (${1%%|*})\n" "$SITE_URL/recommendations"
+          }
           for path in "${paths[@]}"; do curl -fsS -o /dev/null "$SITE_URL$path"; done  # warm-up
+          post "${recs[0]}" > /dev/null
           for round in $(seq "$ROUNDS"); do
             for path in "${paths[@]}"; do
               # server time = first byte minus connection setup (includes one runner-to-Render round trip)
               curl -fsS -o /dev/null -w "%{time_appconnect} %{time_starttransfer} $path\n" "$SITE_URL$path"
             done
+            for rec in "${recs[@]}"; do
+              sleep 6.5  # stay under the 10-per-minute rate limit (RATE_LIMIT_PER_MIN)
+              post "$rec"
+            done
           done > times.txt
           python3 - <<'EOF'
-          import statistics
-          rows = [line.split(" ", 2) for line in open("times.txt")]
+          import os, statistics
           by_path = {}
-          for tls, first_byte, path in rows:
+          for line in open("times.txt"):
+              tls, first_byte, path = line.split(" ", 2)
               by_path.setdefault(path.strip(), []).append((float(first_byte) - float(tls)) * 1000)
 
           def p95(values):
               values = sorted(values)
               return values[min(len(values) - 1, round(0.95 * (len(values) - 1)))]
 
-          lines = ["| Path | Median ms | Max ms |", "|---|---|---|"]
-          lines += [f"| `{p}` | {statistics.median(v):.0f} | {max(v):.0f} |" for p, v in by_path.items()]
-          search = [t for p, v in by_path.items() if p.startswith("/search") for t in v]
-          books = [t for p, v in by_path.items() if p.startswith("/books") for t in v]
-          summary = (
-              f"**Search:** {len(search)} requests, median {statistics.median(search):.0f} ms, "
-              f"p95 {p95(search):.0f} ms (NFR-1 target < 1000 ms: {'PASS' if p95(search) < 1000 else 'FAIL'})  \n"
-              f"**Book pages:** {len(books)} requests, median {statistics.median(books):.0f} ms, p95 {p95(books):.0f} ms"
-          )
-          report = summary + "\n\n" + "\n".join(lines)
+          groups = [  # name, path prefix, p95 target in ms, requirement
+              ("Search", "/search", 1000, "NFR-1"),
+              ("Autocomplete", "/suggest", 1000, "NFR-1"),
+              ("Recommendations", "POST /recommendations", 2000, "NFR-2"),
+              ("Book pages", "/books", None, None),
+          ]
+          summary = []
+          for name, prefix, target, req in groups:
+              times = [t for p, v in by_path.items() if p.startswith(prefix) for t in v]
+              line = f"**{name}:** {len(times)} requests, median {statistics.median(times):.0f} ms, p95 {p95(times):.0f} ms"
+              if target:
+                  line += f" ({req} target < {target} ms: {'PASS' if p95(times) < target else 'FAIL'})"
+              summary.append(line)
+          table = ["| Path | Median ms | Max ms |", "|---|---|---|"]
+          table += [f"| `{p}` | {statistics.median(v):.0f} | {max(v):.0f} |" for p, v in by_path.items()]
+          report = "  \n".join(summary) + "\n\n" + "\n".join(table)
           print(report)
-          import os
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
               f.write(report + "\n")
           EOF
+      - name: Check the rate limit ignores forged client IPs
+        run: |
+          # Each request claims a different True-Client-IP. Cloudflare must overwrite it with the runner's real IP,
+          # so the requests share one counter and get 429 past 10 a minute. 21 requests in well under a minute
+          # put at least 11 into one minute window. If every request succeeds, the header can be forged.
+          curl -fsS -c jar.txt -o home.html "$SITE_URL/"
+          token=$(grep -o 'name="csrfmiddlewaretoken" value="[^"]*"' home.html | head -1 | cut -d'"' -f4)
+          codes=$(for i in $(seq 21); do
+            curl -sS -o /dev/null -w "%{http_code} " -b jar.txt -H "Origin: $SITE_URL" -H "Referer: $SITE_URL/" \
+              -H "True-Client-IP: 203.0.113.$i" --data "csrfmiddlewaretoken=$token&seed=OL27482W" "$SITE_URL/recommendations"
+          done)
+          echo "Status codes: $codes"
+          echo "**Rate limit with forged True-Client-IP:** $codes" >> "$GITHUB_STEP_SUMMARY"
+          case "$codes" in
+            *429*) echo "PASS: forged IPs were ignored" ;;
+            *) echo "FAIL: no 429, so True-Client-IP can be forged (books/ratelimit.py)"; exit 1 ;;
+          esac
