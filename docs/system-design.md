@@ -79,7 +79,7 @@ Holds the rate limits and the daily LLM quota (NFR-4). The counters live in Post
 
 | Column | Type | Notes |
 |---|---|---|
-| `key` | `text` | `ip:<sha256(ip + IP_HASH_SALT)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
+| `key` | `text` | `ip:<sha256(SECRET_KEY + ip)>` or `llm:global`. Raw IPs are never stored (NFR-6). |
 | `window_start` | `timestamptz` | Start of the minute window (per IP) or day window (global) |
 | `count` | `int` | Requests for `ip:` keys. **Tokens** for `llm:global`, incremented by the `usage.total_tokens` of each LLM response, because Groq's tokens-per-day limit is the one that binds first (§5.1). |
 
@@ -131,7 +131,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 | `GET /healthz` | none | `ok` after a pgvector query on `book` | Supabase keep-alive (§9) |
 
 **Validation (NFR-5):**
-- Every ID must match `OL\d+W` and exist in `book`. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message.
+- Every ID must match `OL\d+W`, and every `seed` must exist in `book`. `exclude` IDs are only format-checked: an unknown one excludes nothing. Lists are deduplicated and their lengths enforced. Anything invalid gets a 400 with a short message, which htmx shows in place of the results (`responseHandling` in `base.html` swaps 4xx responses).
 - `seed` and `exclude` must not overlap.
 - Text queries are trimmed and length-capped.
 
@@ -143,7 +143,7 @@ Every endpoint returns HTML. A request with the `HX-Request` header gets only th
 - When a limit is hit:
   - `/recommendations` returns a 429 partial ("Too many requests, try again in a minute").
   - `/explanations` returns the FR-17 fallback.
-- The client IP is taken from the `x-forwarded-for` header set by Render's proxy (the first entry).
+- The client IP is taken from the `True-Client-IP` header, set by the Cloudflare edge in front of Render. Not `X-Forwarded-For`: Render appends to it instead of replacing it, so its first entry is whatever the client sent. Checked after deploy by sending requests with a forged `True-Client-IP` (it must be overwritten, so the limit still applies).
 
 ## 4. Request flows
 
@@ -289,7 +289,7 @@ All values live in Django settings and are read from environment variables where
 | Setting | Default | Notes |
 |---|---|---|
 | `DATABASE_URL` | env | Supabase **pooler** URL (transaction mode, port 6543) |
-| `SECRET_KEY`, `LLM_API_KEY`, `IP_HASH_SALT` | env | Secrets. Server-side only (NFR-5). |
+| `SECRET_KEY`, `LLM_API_KEY` | env | Secrets. Server-side only (NFR-5). `SECRET_KEY` also salts the IP hashes (§2.2), so rotating it just resets the rate-limit windows. |
 | `LLM_BASE_URL`, `LLM_MODEL` | env | Groq, `openai/gpt-oss-120b` by default (§5.1) |
 | `LLM_TIMEOUT_S` | 8 | Keeps explanations within the 5 s target in most cases (NFR-2) |
 | `PROMPT_VERSION` | `v1` | AI-4 |

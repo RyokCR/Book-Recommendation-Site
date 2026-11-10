@@ -354,3 +354,41 @@ class RecommendTests(TestCase):
         page2 = recommend(["OL1W"], exclude_ids=ids)
         self.assertFalse(set(ids) & {r.book["id"] for r in page2.items})  # show more: no repeats (FR-19)
         self.assertEqual(recommend(["OL999W"]).items, [])  # unknown seed
+
+    def post(self, seeds, exclude=(), ip="1.2.3.4"):
+        return self.client.post("/recommendations", {"seed": seeds, "exclude": list(exclude)}, HTTP_TRUE_CLIENT_IP=ip)
+
+    def test_recommendations_view(self):
+        """POST /recommendations (FR-10, FR-13, FR-18, FR-19)."""
+        response = self.post(["OL1W"])
+        self.assertContains(response, 'href="/books/OL2W"')
+        self.assertNotContains(response, 'href="/books/OL1W"')
+        self.assertNotContains(response, "Most similar to")  # one seed: no attribution
+        self.assertContains(response, "No more recommendations")  # only 2 candidates left: no "show more"
+
+        response = self.post(["OL1W", "OL4W"])
+        self.assertContains(response, "Most similar to <em>Seed Book</em>")
+
+        response = self.post(["OL1W"], exclude=["OL2W"])  # show more
+        self.assertNotContains(response, 'href="/books/OL2W"')
+        self.assertContains(response, 'start="2"')
+
+    def test_recommendations_validation(self):
+        """NFR-5: work IDs only, 1–5 seeds, bounded exclude, no overlap, seeds must exist."""
+        for seeds, exclude in [([], []), (["OL1W", "OL2W", "OL3W", "OL4W", "OL5W", "OL6W"], []), (["1; DROP"], []),
+                               (["OL1W"], ["OL1W"]), (["OL1W"], [f"OL{n}W" for n in range(100, 116)]), (["OL999W"], [])]:
+            self.assertEqual(self.post(seeds, exclude).status_code, 400, (seeds, exclude))
+        self.assertEqual(self.post(["OL1W", "OL1W"]).status_code, 200)  # duplicates collapse to one seed
+        self.assertEqual(self.client.get("/recommendations").status_code, 405)
+
+    def test_rate_limit_per_ip(self):
+        """NFR-4, NFR-6."""
+        from django.test import override_settings
+
+        with override_settings(RATE_LIMIT_PER_MIN=2):
+            self.assertEqual([self.post(["OL1W"]).status_code for _ in range(3)], [200, 200, 429])
+            self.assertContains(self.post(["OL1W"]), "Try again in a minute", status_code=429)
+            self.assertEqual(self.post(["OL1W"], ip="5.6.7.8").status_code, 200)  # another client
+        from books.models import UsageCounter
+
+        self.assertFalse(UsageCounter.objects.filter(key__contains="1.2.3.4").exists())  # hashed, never raw

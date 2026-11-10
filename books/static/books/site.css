@@ -37,5 +37,8 @@ button { background: var(--accent); color: #fff; border-color: var(--accent); cu
 .likes-list li { background: var(--bg-soft); padding: 0.4rem 0.6rem; border: 0; border-radius: 4px; margin-bottom: 0.25rem; }
 .likes-list li .meta { flex: 1; margin: 0; }
 .suggestions button, .likes-list button { flex: none; padding: 0.2rem 0.6rem; }
+.recs { margin-bottom: 2rem; }
+.recs h2:focus, .recs ol:focus { outline: none; }
+.more { padding: 1rem 0; }
 .remove { background: #fff; color: var(--accent); }
 button:disabled { background: var(--bg-soft); color: var(--muted); border-color: var(--line); cursor: default; }

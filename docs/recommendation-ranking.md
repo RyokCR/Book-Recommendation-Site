@@ -90,7 +90,7 @@ If fewer than `TOP_N` candidates survive, return what's left. With `K` = 100 thi
 
 The server keeps no state (FR-9). Each "show more" request re-runs the whole ranking with one extra input:
 
-- `exclude` = IDs of the recommendations already shown, sent by the browser. Validated server-side as catalog IDs, with at most `TOP_N · MAX_PAGES` entries (NFR-5).
+- `exclude` = IDs of the recommendations already shown, sent by the browser. Validated server-side as work IDs (`OL\d+W`), with at most `TOP_N · MAX_PAGES` entries (NFR-5).
 
 Changes to the steps above:
 

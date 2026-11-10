@@ -62,6 +62,8 @@ DATABASES = {
     }
 }
 
+RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", 10))  # per IP, recommendation requests (NFR-4)
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True

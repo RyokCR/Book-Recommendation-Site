@@ -7,5 +7,6 @@
   <div>
     <h3><a href="{% url 'book_detail' book.id %}">{{ book.title }}</a></h3>
     <p class="meta">{{ book.author_names|join:", " }}{% if book.first_publish_year %} · {{ book.first_publish_year }}{% endif %}</p>
+    {% if similar_to %}<p class="meta">Most similar to <em>{{ similar_to }}</em></p>{% endif %}
   </div>
 </article>
