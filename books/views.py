@@ -1,9 +1,9 @@
 import re
 
+from django.db import connection
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
-from pgvector.django import MaxInnerProduct
 
 from books import ratelimit, recommend
 from books import search as catalog_search
@@ -106,5 +106,6 @@ def book_detail(request, book_id):
 def healthz(request):
     # Touches the book table and pgvector, so the keep-alive ping counts as DB activity
     # and a broken pooler/extension setup shows up here first.
-    list(Book.objects.order_by(MaxInnerProduct("embedding", [0.0] * 384)).values_list("id")[:1])
+    with connection.cursor() as cursor:  # same expression as the HNSW index (models.py), so it uses it
+        cursor.execute("SELECT id FROM book ORDER BY embedding::halfvec(384) <#> %s::halfvec(384) LIMIT 1", [str([0.0] * 384)])
     return HttpResponse("ok", content_type="text/plain")

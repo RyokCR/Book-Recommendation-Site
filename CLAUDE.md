@@ -55,7 +55,7 @@ The catalog import is not run locally. It runs on GitHub Actions, which download
 - Connect through Supabase's **transaction pooler** (port 6543). Keep `DISABLE_SERVER_SIDE_CURSORS = True`.
 - The catalog is static between imports. Column changes that derive from dump data (e.g. `search`) are filled by the import, not by data migrations.
 - `unaccent()` isn't immutable, so values using it are computed at import, not as generated columns or expression indexes.
-- Stay within the size budget: ~350 MB target out of 500 MB. Current: 269 MB for 50k books (~5.4 KB/book).
+- Stay within the size budget: ~350 MB target out of 500 MB. Current: ~245 MB for 50k books after the half-precision index (2026-11-10).
 
 ## Conventions
 

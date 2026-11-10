@@ -5,12 +5,12 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from django.db import connection
+from django.db import connection, transaction
 
 from books.catalog import normalize_title
 
 # docs/recommendation-ranking.md §9
-K = 100
+K = 40  # what the AI-1 eval validated; 100 cost +50–100% on cold lookups (§9, system-design §10)
 W = 0.5
 BETA = 0.02  # smallest value passing eval/rec_cases.json (sweep 2026-11-09, §9)
 TOP_N = 5
@@ -30,7 +30,7 @@ probes AS (
 ),
 pool AS (
   SELECT DISTINCT n.id FROM probes p
-  CROSS JOIN LATERAL (SELECT id FROM book ORDER BY embedding <#> p.v LIMIT %(probe_limit)s) n
+  CROSS JOIN LATERAL (SELECT id FROM book ORDER BY embedding::halfvec(384) <#> p.v::halfvec(384) LIMIT %(probe_limit)s) n
   WHERE n.id <> ALL(%(seed_ids)s) AND n.id <> ALL(%(exclude_ids)s)
 )
 SELECT b.id, b.title, b.author_names, b.first_publish_year, b.cover_id, b.popularity,
@@ -121,15 +121,16 @@ def recommend(seed_ids, exclude_ids=(), **params):
     params: optional w / beta overrides for rank(), used by eval_recs to compare settings.
     """
     seed_ids, exclude_ids = list(seed_ids), list(exclude_ids)
-    with connection.cursor() as cursor:
+    probe_limit = K + len(seed_ids) + len(exclude_ids)
+    # SET LOCAL needs a transaction (transaction pooler).
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SELECT id, title FROM book WHERE id = ANY(%s)", [seed_ids])
         seed_titles = dict(cursor.fetchall())
         if not seed_titles:
             return RecommendationResult()
-        cursor.execute(
-            _CANDIDATES_SQL,
-            {"seed_ids": seed_ids, "exclude_ids": exclude_ids, "probe_limit": K + len(seed_ids) + len(exclude_ids)},
-        )
+        # An HNSW scan returns at most ef_search rows (default 40), whatever the LIMIT says (§3).
+        cursor.execute(f"SET LOCAL hnsw.ef_search = {int(probe_limit)}")
+        cursor.execute(_CANDIDATES_SQL, {"seed_ids": seed_ids, "exclude_ids": exclude_ids, "probe_limit": probe_limit})
         columns = [c.name for c in cursor.description]
         rows = [dict(zip(columns, r)) for r in cursor.fetchall()]
         shown_authors = []

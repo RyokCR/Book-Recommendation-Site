@@ -71,7 +71,7 @@ Author names use the `simple` configuration so they aren't stemmed.
 | GIN on `search` | Text search, autocomplete (FR-1, FR-6) |
 | GIN on `subjects` | Genre filter with `subjects && ARRAY[...]` (FR-2) |
 | B-tree on `first_publish_year` | Year range filter (FR-2) |
-| HNSW on `embedding` (`vector_ip_ops`) | Nearest-neighbour probes (FR-10) |
+| HNSW on `embedding::halfvec(384)` (`halfvec_ip_ops`) | Nearest-neighbour probes (FR-10). Half precision: 56 MB instead of 98 MB, see §10. Queries must use the same cast to use it. |
 
 ### 2.2 `usage_counter`
 
@@ -338,6 +338,10 @@ Django database settings for the pooler:
   - The recommendation POSTs take the CSRF cookie and token from the home page, and are spaced 6.5 s apart to stay under `RATE_LIMIT_PER_MIN` (they all come from one runner IP).
   - A last step sends 21 quick POSTs, each with a different forged `True-Client-IP`. At least one must get a 429, otherwise the header can be forged and the rate limit dodged (§3). If Render ever stops sending a Cloudflare client IP header, the app logs "No Cloudflare client IP header" on every request and the limit becomes site-wide; check the Render logs after a run.
   - **2026-11-09, Render Virginia, 50k catalog, 3 rounds:** search median **87 ms**, p95 **458 ms** (39 requests), so NFR-1 passes. Book pages: median 80 ms, p95 101 ms. Full-text queries take 75–90 ms, typo-fallback queries ~150 ms, and the stopword-only query `the` ~480 ms. That last one is the slowest path, because nearly every title matches the trigram fallback and all of them get sorted.
+  - **2026-11-10, after the recommendations milestone, 3 rounds:** search median 54 ms, p95 501 ms (PASS); autocomplete median 40 ms, p95 67 ms (PASS); book pages p95 43 ms. Recommendations: median 275 ms, but p95 **2,142 ms**, so NFR-2 **failed**. The forged-`True-Client-IP` check passed, and Render's logs had no "No Cloudflare client IP header" warning.
+  - **Why recommendations were slow:** each nearest-neighbour probe costs ~1 ms when its part of the HNSW index was recently used, and 100–500 ms when it wasn't, even though `EXPLAIN (ANALYZE, BUFFERS)` reports every page as a shared-buffer hit. The free-tier server has ~0.5 GB of RAM, so the likely cause is the OS paging Postgres memory out. Visitors pick new combinations, so they mostly hit the cold case. A 5-book request runs 6 probes: 1–2.1 s of database time cold, 17 ms warm.
+  - **Fix (2026-11-10):** the HNSW index was rebuilt on `embedding::halfvec(384)`: 56 MB instead of 98 MB (migrations 0003, 0004). With only that index in use, cold 5-book requests on never-queried books took 0.8–2.3 s at first and settled at ~0.8 s once the index was back in memory, against 1–2.1 s before. Also found: `hnsw.ef_search` (default 40) had been capping the pool at 40 per probe, not the planned 100. See recommendation-ranking.md §3.
+  - Still expected: the first requests after a quiet spell can approach 2 s, because the index has to come back into memory. Upgrade path, if that matters: a binary-quantized index (a few MB, re-scored with full precision), or paid compute with more RAM.
 
 ## 11. Repository layout
 

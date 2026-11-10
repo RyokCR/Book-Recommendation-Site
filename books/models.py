@@ -1,8 +1,9 @@
 from django.contrib.postgres.fields import ArrayField
-from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.contrib.postgres.search import SearchVectorField
 from django.db import models
-from pgvector.django import HnswIndex, VectorField
+from django.db.models.functions import Cast
+from pgvector.django import HalfVectorField, HnswIndex, VectorField
 
 
 class Book(models.Model):
@@ -30,7 +31,11 @@ class Book(models.Model):
             GinIndex(fields=["genres"], name="book_genres_gin"),
             GinIndex(fields=["search_text"], name="book_search_text_trgm", opclasses=["gin_trgm_ops"]),
             models.Index(fields=["first_publish_year"], name="book_year_idx"),
-            HnswIndex(name="book_embedding_hnsw", fields=["embedding"], opclasses=["vector_ip_ops"]),
+            # Half precision halves the index (98 -> ~49 MB), so less of it is paged out on the small free-tier
+            # server; cold lookups were the slow part of recommendations (system-design §10). Similarities
+            # are still computed from the full-precision column.
+            HnswIndex(OpClass(Cast("embedding", HalfVectorField(dimensions=384)), name="halfvec_ip_ops"),
+                      name="book_embedding_half_hnsw"),
         ]
 
 

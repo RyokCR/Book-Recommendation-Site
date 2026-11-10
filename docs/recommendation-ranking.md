@@ -1,11 +1,11 @@
 # Recommendation Ranking — Candidate Selection & Scoring
 
-Status: Approved v0.2 · Last updated: 2026-11-09
+Status: Approved v0.2 · Last updated: 2026-11-10
 
 Covers FR-10, FR-11, FR-12, FR-18 and FR-19 in [requirements.md](requirements.md). The parameter values below were checked against the 50k catalog (§11) and get tuned further with the AI-1 test set.
 
 **Changes from v0.1** (decided 2026-11-09 after probing the real catalog, §11):
-- bigger candidate pool (`K` = 100);
+- bigger candidate pool (`K` = 40; planned as 100, see §3);
 - a popularity term in the score;
 - editions, adaptations and box sets of the seed books are excluded;
 - seeds take turns filling the result slots;
@@ -34,9 +34,13 @@ Run one nearest-neighbour query (pgvector, HNSW index) for each **probe**:
 - one probe per seed: `e(s)` for each `s ∈ S`
 - one probe for the average vector `c` (only when |S| ≥ 2)
 
-Each probe returns the top `K + |S| + |exclude|` nearest books, with `K` = 100. The extras make up for the seeds and already-shown books (§8), which are removed afterwards (FR-11). Results are merged and duplicates removed.
+Each probe returns the top `K + |S| + |exclude|` nearest books, with `K` = 40. The extras make up for the seeds and already-shown books (§8), which are removed afterwards (FR-11). Results are merged and duplicates removed.
 
-`K` was 20 in v0.1. On the real catalog, the exclusions (§5) and the popularity term (§4) often removed or reordered most of a 20-book pool. At 100 the query still takes 2–10 ms on the server (§11).
+`K` was 20 in v0.1. On the real catalog, the exclusions (§5) and the popularity term (§4) often removed or reordered most of a 20-book pool.
+
+v0.2 planned `K` = 100, but an HNSW scan returns at most `hnsw.ef_search` rows (default 40), whatever the `LIMIT` says. So every probe, the β sweep and the 17/17 eval (§13) actually ran with 40. Found 2026-11-10 while investigating NFR-2. 100 would cost 50–100% more on cold lookups (system-design.md §10), so `K` = 40 was made official, and `recommend()` sets `hnsw.ef_search` to `K + |S| + |exclude|` so the extras for "show more" are real.
+
+The probes use a **half-precision** HNSW index (`embedding::halfvec(384)`, 56 MB instead of 98 MB). Its order can differ slightly from full precision near ties; the similarities used for scoring (§4) still come from the full-precision column. Re-run 2026-11-10: 17/17, with near-identical top 5s.
 
 ## 4. Step 2: Scoring
 
@@ -76,7 +80,7 @@ Before scoring, drop a candidate when:
 
 With one seed there's one group, so step 2 is just the author cap.
 
-If fewer than `TOP_N` candidates survive, return what's left. With `K` = 100 this didn't happen in the probe.
+If fewer than `TOP_N` candidates survive, return what's left. With `K` = 40 it hasn't happened in the eval cases.
 
 `DUP_SIM` (v0.1) is dropped. The duplicate removal at import (system-design.md §6) plus the exclusions in §5 cover the duplicates it was meant for.
 
@@ -107,7 +111,7 @@ All parameters live in configuration and are recorded with results (AI-4).
 
 | Name | Value | Notes |
 |---|---|---|
-| `K` | 100 | Neighbours per probe, before the extras. Was 20 in v0.1. |
+| `K` | 40 | Neighbours per probe, before the extras. Was 20 in v0.1; 100 was planned (§3). Also sets `hnsw.ef_search`. |
 | `w` | 0.5 | Weight of the mean score versus the max score. |
 | `β` | 0.02 | Popularity weight (§4). Chosen by the sweep in §13. |
 | `TOP_N` | 5 | FR-10. |
@@ -132,7 +136,8 @@ pool AS (
   SELECT DISTINCT n.id
   FROM probes p
   CROSS JOIN LATERAL (
-    SELECT id FROM book ORDER BY embedding <#> p.v LIMIT %(probe_limit)s  -- K + |S| + |exclude|
+    SELECT id FROM book ORDER BY embedding::halfvec(384) <#> p.v::halfvec(384)  -- half-precision index
+    LIMIT %(probe_limit)s  -- K + |S| + |exclude|, with SET LOCAL hnsw.ef_search to match
   ) n
   WHERE n.id <> ALL(%(seed_ids)s) AND n.id <> ALL(%(exclude_ids)s)
 )
@@ -188,7 +193,7 @@ A case passes when at least one `expect_any` book is in the top 5, no `expect_no
 
 The Da Vinci Code case originally also expected *Cujo* and *New Moon* to stay out of the top 5. It failed at every β, including 0, because after Dan Brown's books and *Secrets of the Code* nothing else in the catalog scores above 0.5. Slots 4–5 are weak matches whatever the weights are, so that expectation was dropped. It's a gap in the catalog, not in the ranking.
 
-**Result with the v0.2 parameters: 17/17.**
+**Result with the v0.2 parameters: 17/17.** Again 17/17 on 2026-11-10 with `K` = 40 made explicit and the half-precision index (§3).
 
 Observations to revisit once the UI is live:
 - *Stephen King* results for an *It* seed have similarities of 0.47–0.50, just under `ATTRIBUTION_MIN_SIM`, so they show no "Most similar to" label.
