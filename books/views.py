@@ -40,6 +40,14 @@ def search(request):
     )
 
 
+def suggest(request):
+    """GET /suggest (FR-6, search-design §5): htmx partial with up to 8 matches, each with an "add" button."""
+    q = request.GET.get("q", "").strip()
+    searched = 2 <= len(q) <= 100
+    books = catalog_search.suggest(q) if searched else []
+    return render(request, "books/_suggestions.html", {"books": books, "searched": searched})
+
+
 def _query_without_page(request):
     params = request.GET.copy()
     params.pop("page", None)

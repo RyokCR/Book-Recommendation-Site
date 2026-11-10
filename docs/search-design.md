@@ -99,7 +99,7 @@ If both paths return nothing: "No books found for '…'". Then a hint: check the
 ## 5. Autocomplete (`GET /suggest`, FR-6)
 
 - Input: `q`, 2–100 characters. Fired by htmx on `input changed delay:250ms`.
-- The words are extracted with `\w+` (after `unaccent`), so no `tsquery` syntax gets through. All but the last are joined with `&`, and the last gets `:*` (prefix match): `harry pot` → `harry & pot:*`.
+- The words are extracted in SQL with `[[:alnum:]]+` (after `unaccent`), so no `tsquery` syntax gets through. All but the last are joined with `&`, and the last gets `:*` (prefix match): `harry pot` → `harry & pot:*`. Input with no words gives a NULL query, which matches nothing.
 - Same ranking as §4.1, `LIMIT 8`, returning title, first author, year and an "add" button.
 - No typo fallback while typing; partial words would trigger too many fuzzy matches. Stopword-only input (`the`) returns nothing until more is typed.
 
@@ -165,7 +165,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 
 - 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
 - Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
-- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. A partial response for htmx (`HX-Request`) isn't built yet, because the search page doesn't need it. It comes with the "books I like" autocomplete (§5).
+- The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. It doesn't use htmx. The only htmx partial for search is the autocomplete (§5), on the home page.
 - Genre counts in the filter list are cached for an hour (Django's local-memory cache), since the catalog only changes on import.
 
 ## 8. Performance (NFR-1)

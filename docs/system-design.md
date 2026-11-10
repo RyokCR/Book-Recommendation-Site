@@ -190,7 +190,7 @@ sequenceDiagram
 
 ### 4.4 Client-side state (FR-6–FR-9)
 
-- The "books I like" list is held in the page as hidden `seed` inputs inside a form. About 20 lines of inline JavaScript mirror it to `sessionStorage`, so it survives a page reload but nothing is stored on the server.
+- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author and year per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
 - The "add" button is disabled once 5 books are selected (FR-7). Each item in the list has a remove button (FR-8).
 - The "Get recommendations" button is disabled while the list is empty.
 

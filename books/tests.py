@@ -232,6 +232,26 @@ class SearchTests(TestCase):
         self.assertEqual(self.client.get("/search", {"q": "dune", "page": 999}).status_code, 200)  # clamped
         self.assertEqual(self.client.get("/search", {"genre": "not-a-genre"}).status_code, 200)
 
+    def test_suggest_matches_prefixes(self):
+        """FR-6, search-design §5."""
+        from books import search
+
+        ids = lambda q: [b.id for b in search.suggest(q)]
+        self.assertEqual(ids("dun")[:2], ["OL4W", "OL5W"])
+        self.assertEqual(ids("tolkien sil"), ["OL2W"])  # earlier words whole, the last one a prefix
+        self.assertEqual(ids("marq"), ["OL6W"])  # accents folded
+        self.assertEqual(ids("the"), [])  # stopwords only: nothing until more is typed
+        self.assertEqual(ids("dune' & !:* | ("), ["OL4W", "OL5W"])  # tsquery syntax can't get through (NFR-5)
+        self.assertEqual(ids("&&"), [])
+
+    def test_suggest_view(self):
+        response = self.client.get("/suggest", {"q": "hob"})
+        self.assertContains(response, 'data-id="OL1W"')
+        self.assertContains(response, 'data-meta="J.R.R. Tolkien · 1937"')
+        self.assertContains(self.client.get("/suggest", {"q": "zzqqxx"}), "No matching books")
+        for q in ("h", "x" * 101):  # 2–100 characters
+            self.assertNotContains(self.client.get("/suggest", {"q": q}), "<li")
+
     def test_book_detail(self):
         response = self.client.get("/books/OL1W")
         self.assertContains(response, "The Hobbit")
