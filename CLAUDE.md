@@ -19,7 +19,7 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - Postgres + pgvector on **Supabase** free tier (500 MB, pauses after 7 days without DB activity).
 - Hosted on **Render** free tier (gunicorn + WhiteNoise, `render.yaml`). Sleeps after 15 min idle.
 - Embeddings: `all-MiniLM-L6-v2` (384 dims), computed **only** during the offline import. No embedding at request time.
-- LLM for explanations: Groq through the `openai` SDK with a configurable `base_url` (not built yet).
+- LLM for explanations: Cloudflare Workers AI free plan, `gpt-oss-120b`, via its OpenAI-compatible endpoint with stdlib HTTP (system-design §5; not built yet). The Cloudflare account must never get a payment method: that's what guarantees $0.
 
 ## Layout
 
