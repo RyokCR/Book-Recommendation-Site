@@ -191,9 +191,10 @@ sequenceDiagram
 
 ### 4.4 Client-side state (FR-6–FR-9)
 
-- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author and year per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
+- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author, year and cover ID per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
 - The "add" button is disabled once 5 books are selected (FR-7). Each item in the list has a remove button (FR-8).
 - The "Get recommendations" button is disabled while the list is empty.
+- The list is drawn as a shelf of 5 cover-sized slots, filled ones showing the cover (or the title when there's none), so the 1–5 limit is visible without reading. The home page does only this; catalog search is on `/search`, linked from the header.
 
 ## 5. LLM explanations (`explain.py`)
 
@@ -362,6 +363,7 @@ Django database settings for the pooler:
   - **Why recommendations were slow:** each nearest-neighbour probe costs ~1 ms when its part of the HNSW index was recently used, and 100–500 ms when it wasn't, even though `EXPLAIN (ANALYZE, BUFFERS)` reports every page as a shared-buffer hit. The free-tier server has ~0.5 GB of RAM, so the likely cause is the OS paging Postgres memory out. Visitors pick new combinations, so they mostly hit the cold case. A 5-book request runs 6 probes: 1–2.1 s of database time cold, 17 ms warm.
   - **Fix (2026-11-10):** the HNSW index was rebuilt on `embedding::halfvec(384)`: 56 MB instead of 98 MB (migrations 0003, 0004). With only that index in use, cold 5-book requests on never-queried books took 0.8–2.3 s at first and settled at ~0.8 s once the index was back in memory, against 1–2.1 s before. Also found: `hnsw.ef_search` (default 40) had been capping the pool at 40 per probe, not the planned 100. See recommendation-ranking.md §3.
   - **2026-11-10, after the fix, 3 rounds:** recommendations median 281 ms, p95 **1,796 ms**, so NFR-2 **passes**. Search median 87 ms, p95 609 ms (PASS); autocomplete median 79 ms, p95 127 ms (PASS); book pages p95 92 ms. Run right after the deploy, so the index was still coming back into memory. The margin is thin: the slowest requests are cold 3–5 book selections.
+  - **2026-11-14, after the explanations milestone, 3 rounds:** explanations median **4.4 s**, p95 **7.95 s** (3 requests), so NFR-2's 8 s target **passes**, with almost no margin; no card got the fallback text. Recommendations median 630 ms, p95 1,690 ms (PASS; the slowest single request, a cold 5-book one, took 2.2 s). Search median 44 ms, p95 413 ms (PASS); autocomplete median 37 ms, p95 91 ms (PASS); book pages p95 38 ms. Forged `True-Client-IP` check: 9 × 200, then 429s (PASS). With only 3 explanation samples, p95 is effectively the slowest call; if later runs exceed 8 s, the fallbacks are shorter descriptions in the prompt or `gpt-oss-20b` (§5.1).
   - Still expected: the first requests after a quiet spell can approach 2 s, because the index has to come back into memory. Upgrade path, if that matters: a binary-quantized index (a few MB, re-scored with full precision), or paid compute with more RAM.
 
 ## 11. Repository layout

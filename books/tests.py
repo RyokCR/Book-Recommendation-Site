@@ -247,7 +247,7 @@ class SearchTests(TestCase):
     def test_suggest_view(self):
         response = self.client.get("/suggest", {"q": "hob"})
         self.assertContains(response, 'data-id="OL1W"')
-        self.assertContains(response, 'data-meta="J.R.R. Tolkien · 1937"')
+        self.assertContains(response, 'data-meta="J.R.R. Tolkien, 1937"')
         self.assertContains(self.client.get("/suggest", {"q": "zzqqxx"}), "No matching books")
         for q in ("h", "x" * 101):  # 2–100 characters
             self.assertNotContains(self.client.get("/suggest", {"q": q}), "<li")
