@@ -1,13 +1,13 @@
 <article class="book-card">
-  {% if book.cover_id %}
-    <img class="cover" src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-M.jpg" alt="Cover of {{ book.title }}" loading="lazy" width="60" height="90">
-  {% else %}
-    <div class="cover cover-missing" aria-hidden="true"></div>
-  {% endif %}
+  {# The title shows through when there's no cover or it fails to load. #}
+  <div class="cover">
+    <span class="cover-title" aria-hidden="true">{{ book.title }}</span>
+    {% if book.cover_id %}<img src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-M.jpg" alt="Cover of {{ book.title }}" loading="lazy" onerror="this.remove()">{% endif %}
+  </div>
   <div>
     <h3><a href="{% url 'book_detail' book.id %}">{{ book.title }}</a></h3>
-    <p class="meta">{{ book.author_names|join:", " }}{% if book.first_publish_year %} · {{ book.first_publish_year }}{% endif %}</p>
-    {% if similar_to %}<p class="meta">Most similar to <em>{{ similar_to }}</em></p>{% endif %}
+    <p class="meta">{{ book.author_names|join:", " }}{% if book.first_publish_year %}, {{ book.first_publish_year }}{% endif %}</p>
     {% if explain %}<p class="explanation pending" id="explain-{{ book.id }}">Writing an explanation…</p>{% endif %}
+    {% if similar_to %}<p class="meta similar">Most similar to <em>{{ similar_to }}</em></p>{% endif %}
   </div>
 </article>

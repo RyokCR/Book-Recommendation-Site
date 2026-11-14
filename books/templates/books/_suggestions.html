@@ -1,8 +1,8 @@
 {% for book in books %}
 <li>
-  <span id="suggest-{{ book.id }}"><strong>{{ book.title }}</strong> <span class="meta">{{ book.author_names|first }}{% if book.first_publish_year %} · {{ book.first_publish_year }}{% endif %}</span></span>
-  <button type="button" class="add" aria-describedby="suggest-{{ book.id }}" data-id="{{ book.id }}" data-title="{{ book.title }}"
-          data-meta="{{ book.author_names|first }}{% if book.first_publish_year %} · {{ book.first_publish_year }}{% endif %}">Add</button>
+  <span id="suggest-{{ book.id }}"><strong>{{ book.title }}</strong> <span class="meta">{{ book.author_names|first }}{% if book.first_publish_year %}, {{ book.first_publish_year }}{% endif %}</span></span>
+  <button type="button" class="add link-button" aria-describedby="suggest-{{ book.id }}" data-id="{{ book.id }}" data-title="{{ book.title }}" data-cover="{{ book.cover_id|default_if_none:'' }}"
+          data-meta="{{ book.author_names|first }}{% if book.first_publish_year %}, {{ book.first_publish_year }}{% endif %}">Add</button>
 </li>
 {% empty %}{% if searched %}<li class="meta">No matching books. Keep typing, or try the author's name.</li>{% endif %}
 {% endfor %}

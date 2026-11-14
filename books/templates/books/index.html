@@ -1,32 +1,28 @@
 {% extends "books/base.html" %}
 {% load static %}
 {% block content %}
-<h1>Find your next book</h1>
-
 <section class="likes" aria-labelledby="likes-heading">
-  <h2 id="likes-heading">Books you like</h2>
-  <p>Pick 1 to 5 books you enjoyed, and get suggestions for what to read next.</p>
-  <label for="suggest-q">Find a book to add</label>
-  <input type="search" id="suggest-q" name="q" maxlength="100" autocomplete="off" placeholder="Title or author"
-         hx-get="{% url 'suggest' %}" hx-trigger="input changed delay:250ms, search" hx-target="#suggestions" hx-sync="this:replace">
-  <ul id="suggestions" class="suggestions" aria-live="polite"></ul>
+  <h1 id="likes-heading">Find your next book</h1>
+  <p class="lede">Add up to five books you liked. You'll get suggestions for what to read next, each with a short note on why it fits.</p>
+  <div class="finder">
+    <label for="suggest-q">Find a book you liked</label>
+    <input type="search" id="suggest-q" name="q" maxlength="100" autocomplete="off" placeholder="Title or author"
+           hx-get="{% url 'suggest' %}" hx-trigger="input changed delay:250ms, search" hx-target="#suggestions" hx-sync="this:replace">
+    <ul id="suggestions" class="suggestions" aria-live="polite"></ul>
+  </div>
 
   <form id="likes-form" hx-post="{% url 'recommendations' %}" hx-target="#recs" hx-disabled-elt="find button[type=submit]">
     {% csrf_token %}
-    <ol id="likes" class="likes-list"></ol>
-    <p id="likes-status" class="meta" aria-live="polite"></p>
-    <button type="submit" id="recommend-btn" disabled>Get recommendations</button>
-    <span class="htmx-indicator meta">Finding books…</span>
+    <ol id="likes" class="shelf" aria-label="Books you like"></ol>
+    <div class="shelf-actions">
+      <button type="submit" id="recommend-btn" disabled>Get recommendations</button>
+      <p id="likes-status" class="meta" aria-live="polite"></p>
+      <span class="htmx-indicator meta">Finding books…</span>
+    </div>
   </form>
 </section>
 
 <section id="recs" class="recs" aria-labelledby="recs-heading"></section>
-
-<section aria-labelledby="search-heading">
-  <h2 id="search-heading">Search the catalog</h2>
-  <p>Search 50,000 books from Open Library by title or author, or browse by genre.</p>
-  {% include "books/_search_form.html" %}
-</section>
 
 <script src="{% static 'books/htmx.min.js' %}"></script>
 <script>
@@ -46,19 +42,30 @@
 
   function render() {
     try { sessionStorage.setItem("likes", JSON.stringify(likes)); } catch (e) {}
-    list.replaceChildren(...likes.map(b => {  // textContent only: titles never become HTML
-      const li = document.createElement("li"), seed = document.createElement("input"), remove = document.createElement("button");
-      Object.assign(seed, { type: "hidden", name: "seed", value: b.id });
-      Object.assign(remove, { type: "button", className: "remove", textContent: "Remove" });
+    const el = (tag, props) => Object.assign(document.createElement(tag), props);  // textContent only: titles never become HTML
+    const books = likes.map(b => {
+      const cover = el("div", { className: "cover" });
+      cover.setAttribute("aria-hidden", "true");
+      cover.append(el("span", { className: "cover-title", textContent: b.title }));
+      if (/^\d+$/.test(b.cover || "")) {  // entries saved before covers were stored have none
+        const img = el("img", { src: `https://covers.openlibrary.org/b/id/${b.cover}-M.jpg`, alt: "" });
+        img.onerror = () => img.remove();
+        cover.append(img);
+      }
+      const remove = el("button", { type: "button", className: "remove link-button", textContent: "Remove" });
       remove.dataset.id = b.id;
       remove.setAttribute("aria-label", `Remove ${b.title}`);
-      const title = document.createElement("strong"), meta = document.createElement("span");
-      title.textContent = b.title;
-      meta.className = "meta";
-      meta.textContent = ` ${b.meta}`;
-      li.append(seed, title, meta, " ", remove);
+      const li = el("li");
+      li.append(el("input", { type: "hidden", name: "seed", value: b.id }), cover,
+                el("span", { className: "shelf-title", textContent: b.title, title: `${b.title}, ${b.meta}` }), remove);
       return li;
-    }));
+    });
+    const empty = Array.from({ length: MAX - likes.length }, () => {
+      const li = el("li", { className: "slot-empty" });
+      li.setAttribute("aria-hidden", "true");
+      return li;
+    });
+    list.replaceChildren(...books, ...empty);
     status.textContent = likes.length === 0 ? "No books yet. Search above and press Add."
       : likes.length >= MAX ? `${MAX} of ${MAX} books: remove one to add another.` : `${likes.length} of ${MAX} books.`;
     document.getElementById("recommend-btn").disabled = likes.length === 0;  // FR-7: at least 1 book
@@ -68,7 +75,7 @@
   document.addEventListener("click", e => {
     const add = e.target.closest(".add"), remove = e.target.closest(".remove");
     if (add && likes.length < MAX && !likes.some(b => b.id === add.dataset.id)) {
-      likes.push({ id: add.dataset.id, title: add.dataset.title, meta: add.dataset.meta });
+      likes.push({ id: add.dataset.id, title: add.dataset.title, meta: add.dataset.meta, cover: add.dataset.cover });
       render();
     } else if (remove) {
       likes = likes.filter(b => b.id !== remove.dataset.id);

@@ -7,14 +7,16 @@
     <label for="{{ form.genre.id_for_label }}">Genre</label>
     {{ form.genre }}
   </div>
-  <div class="field field-year">
-    <label for="{{ form.year_from.id_for_label }}">{{ form.year_from.label }}</label>
-    {{ form.year_from }}
-  </div>
-  <div class="field field-year">
-    <label for="{{ form.year_to.id_for_label }}">{{ form.year_to.label }}</label>
-    {{ form.year_to }}
-  </div>
+  <fieldset class="field">
+    <legend>Published between</legend>
+    <div class="years">
+      <label class="visually-hidden" for="{{ form.year_from.id_for_label }}">{{ form.year_from.label }}</label>
+      {{ form.year_from }}
+      <span aria-hidden="true">and</span>
+      <label class="visually-hidden" for="{{ form.year_to.id_for_label }}">{{ form.year_to.label }}</label>
+      {{ form.year_to }}
+    </div>
+  </fieldset>
   <button type="submit">Search</button>
   {% for field in form %}{% for error in field.errors %}<p class="error" role="alert">{{ field.label }}: {{ error }}</p>{% endfor %}{% endfor %}
 </form>

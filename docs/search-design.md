@@ -164,7 +164,7 @@ With an empty `q` but a genre and/or a year set, the results are the filtered bo
 ## 7. Results and paging (FR-3)
 
 - 20 results per page. `page` is 1–50 and out-of-range values are clamped. Shown: "About N books", previous and next links.
-- Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, a placeholder when there's no cover), title linked to `/books/<id>`, authors, and year when known.
+- Each result: cover (`covers.openlibrary.org/b/id/{cover_id}-M.jpg`, `loading="lazy"`, `alt="Cover of {title}"`, the title set inside a cover-shaped placeholder when there's no cover or it fails to load), title linked to `/books/<id>`, authors, and year when known.
 - The search form is a normal GET form: it works without JavaScript, and its URL can be bookmarked and shared. It doesn't use htmx. The only htmx partial for search is the autocomplete (§5), on the home page.
 - Genre counts in the filter list are cached for an hour (Django's local-memory cache), since the catalog only changes on import.
 

@@ -191,9 +191,10 @@ sequenceDiagram
 
 ### 4.4 Client-side state (FR-6–FR-9)
 
-- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author and year per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
+- The "books I like" panel is on the home page, with the `/suggest` autocomplete. The list is held in the page as hidden `seed` inputs inside a form. About 40 lines of inline JavaScript in `index.html` mirror it to `sessionStorage` (id, title, author, year and cover ID per book), so it survives a page reload but nothing is stored on the server. Titles are inserted as text, never as HTML.
 - The "add" button is disabled once 5 books are selected (FR-7). Each item in the list has a remove button (FR-8).
 - The "Get recommendations" button is disabled while the list is empty.
+- The list is drawn as a shelf of 5 cover-sized slots, filled ones showing the cover (or the title when there's none), so the 1–5 limit is visible without reading. The home page does only this; catalog search is on `/search`, linked from the header.
 
 ## 5. LLM explanations (`explain.py`)
 

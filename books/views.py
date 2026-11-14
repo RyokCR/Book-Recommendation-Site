@@ -13,7 +13,7 @@ from .models import Book
 
 
 def index(request):
-    return render(request, "books/index.html", {"form": catalog_search.SearchForm()})
+    return render(request, "books/index.html")
 
 
 def search(request):

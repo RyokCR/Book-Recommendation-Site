@@ -2,12 +2,13 @@
 {% block title %}{{ book.title }} · Book Recommendations{% endblock %}
 {% block content %}
 <article class="book-detail">
-  {% if book.cover_id %}
-    <img class="cover-large" src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-L.jpg" alt="Cover of {{ book.title }}" width="180" height="270">
-  {% endif %}
+  <div class="cover cover-large">
+    <span class="cover-title" aria-hidden="true">{{ book.title }}</span>
+    {% if book.cover_id %}<img src="https://covers.openlibrary.org/b/id/{{ book.cover_id }}-L.jpg" alt="Cover of {{ book.title }}" onerror="this.remove()">{% endif %}
+  </div>
   <div>
     <h1>{{ book.title }}</h1>
-    <p class="meta">by {{ book.author_names|join:", " }}{% if book.first_publish_year %} · first published {{ book.first_publish_year }}{% endif %}</p>
+    <p class="meta">by {{ book.author_names|join:", " }}{% if book.first_publish_year %}, first published {{ book.first_publish_year }}{% endif %}</p>
     {% if genres %}<p class="genres">{% for g in genres %}<span class="tag">{{ g }}</span>{% endfor %}</p>{% endif %}
   </div>
 </article>
