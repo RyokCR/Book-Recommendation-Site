@@ -1,5 +1,5 @@
 # Measures latency on the live site from GitHub's servers (NFR-1: search p95 < 1 s; NFR-2: recommendations
-# p95 < 2 s), because timing from the developer's network is dominated by slow connection setup.
+# p95 < 2 s, explanations < 8 s), because timing from the developer's network is dominated by slow connection setup.
 # Then checks that the per-IP rate limit can't be dodged with a forged True-Client-IP header (NFR-4).
 name: measure-latency
 on:
@@ -36,6 +36,8 @@ jobs:
             "3 seeds, page 2|seed=OL27482W&seed=OL5735363W&seed=OL82563W&exclude=OL14908941W&exclude=OL27479W&exclude=OL82537W&exclude=OL5735360W&exclude=OL27448W"
             "5 seeds|seed=OL27482W&seed=OL893414W&seed=OL66554W&seed=OL5720023W&seed=OL17930368W"
           )
+          # One real LLM call per round (~90 of the day's 10,000 free Workers AI neurons): page 1 of "3 seeds".
+          explain_data="seed=OL27482W&seed=OL5735363W&seed=OL82563W&rec=OL14908941W&rec=OL27479W&rec=OL27455W&rec=OL82537W&rec=OL5735360W"
           # POST needs Django's CSRF cookie and token from the home page, and an Origin header over HTTPS.
           curl -fsS -c jar.txt -o home.html "$SITE_URL/"
           token=$(grep -o 'name="csrfmiddlewaretoken" value="[^"]*"' home.html | head -1 | cut -d'"' -f4)
@@ -43,6 +45,12 @@ jobs:
             curl -fsS -o /dev/null -b jar.txt -H "Origin: $SITE_URL" -H "Referer: $SITE_URL/" \
               --data "csrfmiddlewaretoken=$token&${1#*|}" \
               -w "%{time_appconnect} %{time_starttransfer} POST /recommendations (${1%%|*})\n" "$SITE_URL/recommendations"
+          }
+          explain() {  # keeps the reply: fallback text ("temporarily unavailable") means the time isn't the model's
+            curl -fsS -o explain.html -b jar.txt -H "Origin: $SITE_URL" -H "Referer: $SITE_URL/" \
+              --data "csrfmiddlewaretoken=$token&$explain_data" \
+              -w "%{time_appconnect} %{time_starttransfer} POST /explanations (3 seeds)\n" "$SITE_URL/explanations"
+            grep -c "temporarily unavailable" explain.html >> fallbacks.txt || true
           }
           for path in "${paths[@]}"; do curl -fsS -o /dev/null "$SITE_URL$path"; done  # warm-up
           post "${recs[0]}" > /dev/null
@@ -55,6 +63,8 @@ jobs:
               sleep 6.5  # stay under the 10-per-minute rate limit (RATE_LIMIT_PER_MIN)
               post "$rec"
             done
+            sleep 6.5
+            explain
           done > times.txt
           python3 - <<'EOF'
           import os, statistics
@@ -71,6 +81,7 @@ jobs:
               ("Search", "/search", 1000, "NFR-1"),
               ("Autocomplete", "/suggest", 1000, "NFR-1"),
               ("Recommendations", "POST /recommendations", 2000, "NFR-2"),
+              ("Explanations", "POST /explanations", 8000, "NFR-2"),
               ("Book pages", "/books", None, None),
           ]
           summary = []
@@ -82,6 +93,9 @@ jobs:
               summary.append(line)
           table = ["| Path | Median ms | Max ms |", "|---|---|---|"]
           table += [f"| `{p}` | {statistics.median(v):.0f} | {max(v):.0f} |" for p, v in by_path.items()]
+          fallbacks = sum(int(n) for n in open("fallbacks.txt"))
+          if fallbacks:
+              summary.append(f"**Warning:** {fallbacks} explanation cards got the fallback text, so those times aren't the model's")
           report = "  \n".join(summary) + "\n\n" + "\n".join(table)
           print(report)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
