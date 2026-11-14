@@ -79,6 +79,14 @@
   document.body.addEventListener("htmx:afterSwap", syncButtons);
   // Server errors and lost connections: say so where the results would have gone.
   ["htmx:responseError", "htmx:sendError"].forEach(name => document.body.addEventListener(name, e => {
+    const loader = e.detail.elt.closest(".explain-loader");
+    if (loader) {  // explanations failed: say so on each card instead of "Writing…" forever (FR-17)
+      loader.querySelectorAll("input[name=rec]").forEach(input => {
+        const p = document.getElementById("explain-" + input.value);
+        if (p) Object.assign(p, { className: "explanation unavailable", textContent: "Explanations are temporarily unavailable." });
+      });
+      return;
+    }
     const p = document.createElement("p");
     Object.assign(p, { className: "notice", role: "alert", textContent: "Something went wrong. Please try again." });
     e.detail.target.replaceChildren(p);

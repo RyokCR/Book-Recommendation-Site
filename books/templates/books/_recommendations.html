@@ -2,8 +2,14 @@
 {% if start == 1 %}<h2 id="recs-heading" tabindex="-1" autofocus>Recommended for you</h2>{% endif %}
 {% if items %}
 <ol class="book-list" start="{{ start }}"{% if start > 1 %} tabindex="-1" autofocus aria-label="Recommendations {{ start }} to {{ shown|length }}"{% endif %}>
-  {% for rec, similar_to in items %}<li>{% include "books/_book_card.html" with book=rec.book %}</li>{% endfor %}
+  {% for rec, similar_to in items %}<li>{% include "books/_book_card.html" with book=rec.book explain=True %}</li>{% endfor %}
 </ol>
+{# Explanations load once the cards are on the page (FR-16); the reply fills the placeholders by id. #}
+<form class="explain-loader" hidden hx-post="{% url 'explanations' %}" hx-trigger="load" hx-swap="none">
+  {% csrf_token %}
+  {% for id in seeds %}<input type="hidden" name="seed" value="{{ id }}">{% endfor %}
+  {% for rec, similar_to in items %}<input type="hidden" name="rec" value="{{ rec.book.id }}">{% endfor %}
+</form>
 {% elif start == 1 %}<p class="notice">No recommendations found for these books.</p>{% endif %}
 <div class="more">
   {% if result.has_more %}

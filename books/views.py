@@ -5,7 +5,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
-from books import ratelimit, recommend
+from books import explain, ratelimit, recommend
 from books import search as catalog_search
 from books.genres import GENRES
 
@@ -84,6 +84,24 @@ def recommendations(request):
         "shown": exclude + [r.book["id"] for r in result.items],
         "start": len(exclude) + 1,
     })
+
+
+@require_POST
+def explanations(request):
+    """POST /explanations (FR-14–FR-17): fills each card's explanation placeholder (htmx out-of-band swaps).
+
+    Fired by the cards' page once it has loaded (FR-16). Counts toward the per-IP limit (NFR-4).
+    Any refusal or failure gives every card the fallback text (FR-17), never an empty placeholder.
+    """
+    seeds = _work_ids(request, "seed", 5)
+    recs = _work_ids(request, "rec", recommend.TOP_N) or []
+    status = 200
+    if not seeds or not recs or set(seeds) & set(recs):
+        status = 400
+    elif not ratelimit.allow(request):
+        status = 429
+    texts = explain.explain(seeds, recs) if status == 200 else dict.fromkeys(recs)
+    return render(request, "books/_explanations.html", {"texts": texts.items()}, status=status)
 
 
 def _rec_error(request, message, status):

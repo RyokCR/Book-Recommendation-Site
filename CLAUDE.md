@@ -19,7 +19,7 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - Postgres + pgvector on **Supabase** free tier (500 MB, pauses after 7 days without DB activity).
 - Hosted on **Render** free tier (gunicorn + WhiteNoise, `render.yaml`). Sleeps after 15 min idle.
 - Embeddings: `all-MiniLM-L6-v2` (384 dims), computed **only** during the offline import. No embedding at request time.
-- LLM for explanations: Cloudflare Workers AI free plan, `gpt-oss-120b`, via its OpenAI-compatible endpoint with stdlib HTTP (system-design §5; not built yet). The Cloudflare account must never get a payment method: that's what guarantees $0.
+- LLM for explanations: Cloudflare Workers AI free plan, `gpt-oss-120b`, via its OpenAI-compatible endpoint with stdlib HTTP (system-design §5). The Cloudflare account must never get a payment method: that's what guarantees $0.
 
 ## Layout
 
@@ -33,6 +33,7 @@ Reference requirement IDs (e.g. `FR-12`, `DR-3`) in docstrings and comments wher
 - `books/genres.py`: the curated genres. `manage.py genre_report` shows how they classify the catalog.
 - `eval/search_cases.json` + `manage.py eval_search`: the search test set. Run it after imports and ranking changes.
 - `books/recommend.py`: recommendation SQL and the pure `rank()` function (docs/recommendation-ranking.md).
+- `books/explain.py`: LLM explanations (system-design §5): prompt, reply parsing, the Workers AI call and the daily neuron quota. The only provider-specific module.
 - `books/ratelimit.py`: per-IP rate limit on `POST /recommendations` (NFR-4), counted in `usage_counter`.
 - `eval/rec_cases.json` + `manage.py eval_recs`: the recommendation test set (AI-1). Run it after imports and ranking changes.
 - `books/tests.py`: all tests.

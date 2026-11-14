@@ -1,0 +1,4 @@
+{% comment %}Reply to POST /explanations: each paragraph replaces the card placeholder with the same id (FR-14, FR-17).{% endcomment %}
+{% for rec_id, text in texts %}
+<p class="explanation{% if not text %} unavailable{% endif %}" id="explain-{{ rec_id }}" hx-swap-oob="true">{% if text %}{{ text }}{% else %}Explanations are temporarily unavailable.{% endif %}</p>
+{% endfor %}

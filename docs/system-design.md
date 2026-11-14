@@ -180,7 +180,8 @@ sequenceDiagram
   Django-->>Browser: explanation partial (or FR-17 fallback)
 ```
 
-- **Progressive loading without streaming (FR-16):** the recommendation cards come back with `hx-post="/explanations" hx-trigger="load"`, so the list appears right away and the explanations fill in when the single LLM call finishes. It also avoids streaming responses, which keeps the app simple to host.
+- **Progressive loading without streaming (FR-16):** each page of cards comes with a "Writing an explanation…" placeholder per card (`id="explain-<work id>"`) and a hidden form with `hx-post="/explanations" hx-trigger="load" hx-swap="none"`, holding the seed and card IDs. The list appears right away. The reply is one `<p hx-swap-oob="true">` per card, which htmx swaps into the matching placeholder when the single LLM call finishes. This avoids streaming responses, which keeps the app simple to host.
+- **Explanations never stay "Writing…":** refusals and failures the server handles (bad input, rate limit, quota, LLM errors) still return one fallback paragraph per card. If the request itself fails (server error, lost connection), the page's JavaScript marks that page's placeholders "Explanations are temporarily unavailable" (FR-17).
 - **The server recomputes attribution:** `/explanations` recalculates each recommendation's closest input book from the stored vectors (25 dot products) instead of trusting the browser.
 
 ### 4.3 Show more (FR-19)

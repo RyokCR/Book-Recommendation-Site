@@ -5,10 +5,13 @@ services:
     plan: free
     region: virginia  # same region as Supabase (us-east-1), search-design.md §8
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
-    startCommand: gunicorn config.wsgi --bind 0.0.0.0:$PORT
+    # Threads: an explanation call waits 6-7 s on the LLM; one sync worker would block everyone (system-design §5)
+    startCommand: gunicorn config.wsgi --bind 0.0.0.0:$PORT --workers 2 --threads 4
     healthCheckPath: /healthz
     envVars:
       - key: DATABASE_URL
         sync: false  # Supabase transaction pooler URL, entered in the dashboard
       - key: SECRET_KEY
         generateValue: true
+      - key: LLM_API_KEY
+        sync: false  # Cloudflare Workers AI token, entered in the dashboard (system-design §5)

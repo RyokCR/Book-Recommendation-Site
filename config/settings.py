@@ -64,6 +64,17 @@ DATABASES = {
 
 RATE_LIMIT_PER_MIN = int(os.environ.get("RATE_LIMIT_PER_MIN", 10))  # per IP, recommendation requests (NFR-4)
 
+# LLM explanations (system-design §5). Any OpenAI-compatible chat completions endpoint works (NFR-10).
+# The account ID in the default URL isn't secret; the API key is (env only, NFR-5).
+LLM_BASE_URL = os.environ.get(
+    "LLM_BASE_URL", "https://api.cloudflare.com/client/v4/accounts/bc67718b86189a383136775291e9dcd3/ai/v1"
+)
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
+LLM_MODEL = os.environ.get("LLM_MODEL", "@cf/openai/gpt-oss-120b")
+LLM_TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", 15))
+LLM_DAILY_NEURON_QUOTA = int(os.environ.get("LLM_DAILY_NEURON_QUOTA", 9000))  # per UTC day; free plan: 10,000 (§5.1)
+PROMPT_VERSION = "v1"  # AI-4: bump when explain.SYSTEM_PROMPT or the BOOK DATA format changes
+
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_TZ = True

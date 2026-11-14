@@ -40,5 +40,7 @@ button { background: var(--accent); color: #fff; border-color: var(--accent); cu
 .recs { margin-bottom: 2rem; }
 .recs h2:focus, .recs ol:focus { outline: none; }
 .more { padding: 1rem 0; }
+.explanation { margin: 0.4rem 0 0; }
+.explanation.pending, .explanation.unavailable { color: var(--muted); font-style: italic; }
 .remove { background: #fff; color: var(--accent); }
 button:disabled { background: var(--bg-soft); color: var(--muted); border-color: var(--line); cursor: default; }
