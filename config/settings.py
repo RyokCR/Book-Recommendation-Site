@@ -73,7 +73,7 @@ LLM_API_KEY = os.environ.get("LLM_API_KEY", "")
 LLM_MODEL = os.environ.get("LLM_MODEL", "@cf/openai/gpt-oss-120b")
 LLM_TIMEOUT_S = float(os.environ.get("LLM_TIMEOUT_S", 15))
 LLM_DAILY_NEURON_QUOTA = int(os.environ.get("LLM_DAILY_NEURON_QUOTA", 9000))  # per UTC day; free plan: 10,000 (§5.1)
-PROMPT_VERSION = "v1"  # AI-4: bump when explain.SYSTEM_PROMPT or the BOOK DATA format changes
+PROMPT_VERSION = "v2"  # AI-4: bump when explain.SYSTEM_PROMPT or the BOOK DATA format changes
 
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"

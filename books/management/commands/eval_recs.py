@@ -60,12 +60,14 @@ class Command(BaseCommand):
             verdict = f"{'FAIL' if problems else 'PASS'}  {case['name']}" + (f"  ({'; '.join(problems)})" if problems else "")
             self.stdout.write(f"\n{verdict}")
             lines += ["", f"## {verdict}", "", "Selected: " + "; ".join(f"*{t}*" for t in result.seeds.values()), ""]
-            for n, r in enumerate([] if quiet else result.items, 1):
+            for n, r in enumerate(result.items, 1):  # --quiet only shortens the console; the report stays complete
                 attr = f"  <- {result.seeds[r.best_seed]} ({r.best_sim:.2f})" if r.attributed else ""
-                self.stdout.write(f"      {r.score:.3f}  {r.book['title'][:48]} | {r.book['author_names'][0]}{attr}")
+                if not quiet:
+                    self.stdout.write(f"      {r.score:.3f}  {r.book['title'][:48]} | {r.book['author_names'][0]}{attr}")
                 if explain:
                     text = texts.get(r.book["id"]) or "(unavailable)"
-                    self.stdout.write(f"             {text}")
+                    if not quiet:
+                        self.stdout.write(f"             {text}")
                     similar = f" Most similar to *{result.seeds[r.best_seed]}*." if r.attributed else ""
                     lines += [f"{n}. **{r.book['title']}** ({r.book['id']}), {r.book['author_names'][0]}.{similar}",
                               f"   {text}"]

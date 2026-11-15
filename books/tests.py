@@ -440,6 +440,15 @@ class ExplainMessageTests(SimpleTestCase):
         for bad in ("not json", "[]", '{"explanations": "x"}', '{"other": []}', "null"):
             self.assertEqual(parse(bad, {"OL2W"}), {}, bad)
 
+    def test_parse_keeps_complete_entries_of_a_cut_off_reply(self):
+        """gpt-oss can pad JSON with whitespace until max_tokens: entries finished before that still count."""
+        from books.explain import parse
+
+        reply = ('{"explanations": [{"id": "OL2W", "text": "Has {braces} and \\"quotes\\"."}, '
+                 '{"id": "OL3W", "text": "Second."},' + " \n" * 50 + '{"id": "OL4W", "te')
+        self.assertEqual(parse(reply, {"OL2W", "OL3W", "OL4W"}),
+                         {"OL2W": 'Has {braces} and "quotes".', "OL3W": "Second."})
+
 
 class ExplainTests(TestCase):
     """books.explain.explain with the LLM call replaced (FR-14–FR-17, NFR-4)."""
