@@ -1,5 +1,7 @@
 # Book Recommendation Site
 
+**English** · [Español](README.es.md)
+
 Pick up to five books you like and get recommendations from a 50,000-book Open Library catalog. An LLM writes a short explanation for each pick. Everything runs on free tiers, at $0/month.
 
 **Live demo:** https://book-recommendations-jntz.onrender.com

@@ -63,4 +63,5 @@ The catalog import is not run locally. It runs on GitHub Actions, which download
 - Prefer the simplest thing that meets the requirement. Mark deliberate shortcuts with a `ponytail:` comment that names the limit and the upgrade path.
 - No new runtime dependency when a few lines of stdlib will do. Import-only dependencies go in `requirements-import.txt`.
 - Secrets live only in Render env vars, GitHub secrets and `.env.local`. Never commit them.
+- `README.es.md` is the Spanish translation of `README.md`: update both in the same change.
 - Commit only when asked. Work on a branch for features; `main` is what Render deploys.
