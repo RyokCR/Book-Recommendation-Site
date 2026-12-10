@@ -6,7 +6,7 @@ Implements [requirements.md](requirements.md). The ranking method has its own do
 
 ## 1. Overview
 
-There is one Django project with one app (`books`). It renders HTML with Django templates and uses htmx for the interactive parts, so there is no JSON API and no JavaScript build step. The catalog and its vectors are stored in a single Postgres table on Supabase. An offline management command, run on the developer's machine, builds that table.
+There is one Django project with one app (`books`). It renders HTML with Django templates and uses htmx for the interactive parts, so there is no JSON API and no JavaScript build step. The catalog and its vectors are stored in a single Postgres table on Supabase. An offline management command, run on GitHub Actions (§6), builds that table.
 
 ```
 Browser  (Django templates + htmx; "books I like" list in sessionStorage)
@@ -22,7 +22,7 @@ Render: Django + gunicorn (app: books)
 Supabase: Postgres + pgvector
    ▲
    │  COPY + index build
-Developer machine: manage.py import_catalog  (Open Library dumps → embeddings)
+GitHub Actions: manage.py import_catalog  (Open Library dumps → embeddings)
 ```
 
 | Concern | Choice |
@@ -337,7 +337,7 @@ Django database settings for the pooler:
 - **Supabase:**
   - Enable the `vector` extension.
   - Apply the Django migrations from the developer's machine.
-  - Run `import_catalog` from the developer's machine.
+  - Run `import_catalog` with the `import-catalog` GitHub Actions workflow (§6).
 - **Supabase keep-alive:** the `supabase-keep-alive` GitHub Actions workflow, twice a week (`0 9 * * 1,4`, so the longest gap is 4 days) runs `curl -fsS https://<site>/healthz`. Because `/healthz` queries the database, Supabase sees activity and doesn't pause the project. The ping also wakes the Render service, but it doesn't keep it awake.
 - **Local development (NFR-10):**
   - Point `.env.local` at the Supabase project (transaction pooler, port 6543), or at a local Postgres in Docker with the `pgvector/pgvector` image.
